@@ -165,7 +165,7 @@ def img_node(nt, path, non_color=False, interp='Linear'):
 
 
 def leather_material(name='leather'):
-    """Aged ivory calf: real crack relief, wear at the edges, a soft sheen."""
+    """Dark, cracked, handled calf: grain, stains, and a worn shine on the edges."""
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -174,81 +174,99 @@ def leather_material(name='leather'):
     bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
     coord = nt.nodes.new('ShaderNodeTexCoord')
     mapping = nt.nodes.new('ShaderNodeMapping')
-    mapping.inputs['Scale'].default_value = (6.5, 6.5, 6.5)
+    mapping.inputs['Scale'].default_value = (3.2, 3.2, 3.2)
     nt.links.new(coord.outputs['Object'], mapping.inputs['Vector'])
 
-    # colour: a flat ivory, broken up by the leather's own tone and by grime
-    base = img_node(nt, os.path.join(DATA, 'leather', 'leather_color.jpg'))
-    nt.links.new(mapping.outputs['Vector'], base.inputs['Vector'])
-    desat = nt.nodes.new('ShaderNodeHueSaturation')
-    desat.inputs['Saturation'].default_value = 0.22
-    desat.inputs['Value'].default_value = 1.0
-    nt.links.new(base.outputs['Color'], desat.inputs['Color'])
+    # the crack map of an old hide drives both the colour and the relief
+    crk = img_node(nt, os.path.join(DATA, 'leather', 'crack_color.jpg'))
+    nt.links.new(mapping.outputs['Vector'], crk.inputs['Vector'])
+    crk_bw = nt.nodes.new('ShaderNodeHueSaturation')
+    crk_bw.inputs['Saturation'].default_value = 0.0
+    nt.links.new(crk.outputs['Color'], crk_bw.inputs['Color'])
+    crk_map = nt.nodes.new('ShaderNodeMapRange')
+    crk_map.inputs['From Min'].default_value = 0.02
+    crk_map.inputs['From Max'].default_value = 0.20
+    crk_map.inputs['To Min'].default_value = 0.52
+    crk_map.inputs['To Max'].default_value = 1.0
+    nt.links.new(crk_bw.outputs['Color'], crk_map.inputs['Value'])
+
+    base = nt.nodes.new('ShaderNodeRGB')
+    base.outputs['Color'].default_value = (0.160, 0.102, 0.060, 1)   # dark oxblood brown
     tint = nt.nodes.new('ShaderNodeMixRGB')
     tint.blend_type = 'MULTIPLY'
     tint.inputs['Fac'].default_value = 1.0
-    tint.inputs['Color2'].default_value = (0.60, 0.55, 0.45, 1)
-    nt.links.new(desat.outputs['Color'], tint.inputs['Color1'])
+    nt.links.new(base.outputs['Color'], tint.inputs['Color1'])
+    nt.links.new(crk_map.outputs['Result'], tint.inputs['Color2'])
 
-    grime = nt.nodes.new('ShaderNodeTexNoise')
-    grime.inputs['Scale'].default_value = 4.5
-    grime.inputs['Detail'].default_value = 8.0
-    grime.inputs['Roughness'].default_value = 0.62
-    nt.links.new(coord.outputs['Object'], grime.inputs['Vector'])
-    gramp = nt.nodes.new('ShaderNodeValToRGB')
-    gramp.color_ramp.elements[0].position = 0.38
-    gramp.color_ramp.elements[0].color = (0.55, 0.50, 0.44, 1)
-    gramp.color_ramp.elements[1].position = 0.72
-    gramp.color_ramp.elements[1].color = (1, 1, 1, 1)
-    nt.links.new(grime.outputs['Fac'], gramp.inputs['Fac'])
-    mott = nt.nodes.new('ShaderNodeMixRGB')
-    mott.blend_type = 'MULTIPLY'
-    mott.inputs['Fac'].default_value = 0.7
-    nt.links.new(tint.outputs['Color'], mott.inputs['Color1'])
-    nt.links.new(gramp.outputs['Color'], mott.inputs['Color2'])
+    # stains: broad, uneven darkening from old handling
+    stain = nt.nodes.new('ShaderNodeTexNoise')
+    stain.inputs['Scale'].default_value = 2.2
+    stain.inputs['Detail'].default_value = 9.0
+    stain.inputs['Roughness'].default_value = 0.68
+    nt.links.new(coord.outputs['Object'], stain.inputs['Vector'])
+    sramp = nt.nodes.new('ShaderNodeValToRGB')
+    sramp.color_ramp.elements[0].position = 0.34
+    sramp.color_ramp.elements[0].color = (0.52, 0.50, 0.48, 1)
+    sramp.color_ramp.elements[1].position = 0.70
+    sramp.color_ramp.elements[1].color = (1, 1, 1, 1)
+    nt.links.new(stain.outputs['Fac'], sramp.inputs['Fac'])
+    smix = nt.nodes.new('ShaderNodeMixRGB')
+    smix.blend_type = 'MULTIPLY'
+    smix.inputs['Fac'].default_value = 0.85
+    nt.links.new(tint.outputs['Color'], smix.inputs['Color1'])
+    nt.links.new(sramp.outputs['Color'], smix.inputs['Color2'])
 
-    # worn, darker edges: the pointiness of the bevelled cover reads as handling
+    # edges: rubbed lighter and glossier where the book has been handled
     geo = nt.nodes.new('ShaderNodeNewGeometry')
-    wear = nt.nodes.new('ShaderNodeValToRGB')
-    wear.color_ramp.elements[0].position = 0.48
-    wear.color_ramp.elements[0].color = (0.45, 0.40, 0.33, 1)
-    wear.color_ramp.elements[1].position = 0.62
-    wear.color_ramp.elements[1].color = (1, 1, 1, 1)
-    nt.links.new(geo.outputs['Pointiness'], wear.inputs['Fac'])
-    wmix = nt.nodes.new('ShaderNodeMixRGB')
-    wmix.blend_type = 'MULTIPLY'
-    wmix.inputs['Fac'].default_value = 0.65
-    nt.links.new(mott.outputs['Color'], wmix.inputs['Color1'])
-    nt.links.new(wear.outputs['Color'], wmix.inputs['Color2'])
+    edge = nt.nodes.new('ShaderNodeValToRGB')
+    edge.color_ramp.elements[0].position = 0.50
+    edge.color_ramp.elements[0].color = (0, 0, 0, 1)
+    edge.color_ramp.elements[1].position = 0.58
+    edge.color_ramp.elements[1].color = (1, 1, 1, 1)
+    nt.links.new(geo.outputs['Pointiness'], edge.inputs['Fac'])
+    emix = nt.nodes.new('ShaderNodeMixRGB')
+    emix.blend_type = 'MIX'
+    emix.inputs['Fac'].default_value = 0.30
+    emix.inputs['Color2'].default_value = (0.20, 0.135, 0.085, 1)
+    nt.links.new(smix.outputs['Color'], emix.inputs['Color1'])
+    nt.links.new(edge.outputs['Color'], emix.inputs['Fac'])
 
     nrm = img_node(nt, os.path.join(DATA, 'leather', 'crack_normal.jpg'), non_color=True)
     nt.links.new(mapping.outputs['Vector'], nrm.inputs['Vector'])
     nmap = nt.nodes.new('ShaderNodeNormalMap')
-    nmap.inputs['Strength'].default_value = 1.45
+    nmap.inputs['Strength'].default_value = 2.2
     nt.links.new(nrm.outputs['Color'], nmap.inputs['Color'])
     fine = nt.nodes.new('ShaderNodeTexNoise')
-    fine.inputs['Scale'].default_value = 420.0
-    fine.inputs['Detail'].default_value = 4.0
+    fine.inputs['Scale'].default_value = 520.0
+    fine.inputs['Detail'].default_value = 6.0
     nt.links.new(mapping.outputs['Vector'], fine.inputs['Vector'])
     bump = nt.nodes.new('ShaderNodeBump')
-    bump.inputs['Strength'].default_value = 0.18
-    bump.inputs['Distance'].default_value = 0.0004
+    bump.inputs['Strength'].default_value = 0.55
+    bump.inputs['Distance'].default_value = 0.0005
     nt.links.new(fine.outputs['Fac'], bump.inputs['Height'])
     nt.links.new(nmap.outputs['Normal'], bump.inputs['Normal'])
 
     rough = img_node(nt, os.path.join(DATA, 'leather', 'crack_rough.jpg'), non_color=True)
     nt.links.new(mapping.outputs['Vector'], rough.inputs['Vector'])
     rmap = nt.nodes.new('ShaderNodeMapRange')
-    rmap.inputs['To Min'].default_value = 0.44
-    rmap.inputs['To Max'].default_value = 0.74
+    rmap.inputs['To Min'].default_value = 0.46
+    rmap.inputs['To Max'].default_value = 0.78
     nt.links.new(rough.outputs['Color'], rmap.inputs['Value'])
+    rgloss = nt.nodes.new('ShaderNodeMapRange')
+    rgloss.inputs['To Min'].default_value = 0.20
+    rgloss.inputs['To Max'].default_value = 0.0
+    nt.links.new(edge.outputs['Color'], rgloss.inputs['Value'])
+    radd = nt.nodes.new('ShaderNodeMath')
+    radd.operation = 'SUBTRACT'
+    nt.links.new(rmap.outputs['Result'], radd.inputs[0])
+    nt.links.new(rgloss.outputs['Result'], radd.inputs[1])
 
-    nt.links.new(wmix.outputs['Color'], bsdf.inputs['Base Color'])
-    nt.links.new(rmap.outputs['Result'], bsdf.inputs['Roughness'])
+    nt.links.new(emix.outputs['Color'], bsdf.inputs['Base Color'])
+    nt.links.new(radd.outputs['Value'], bsdf.inputs['Roughness'])
     nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
-    bsdf.inputs['Coat Weight'].default_value = 0.28
-    bsdf.inputs['Coat Roughness'].default_value = 0.34
-    bsdf.inputs['Specular IOR Level'].default_value = 0.40
+    bsdf.inputs['Coat Weight'].default_value = 0.30
+    bsdf.inputs['Coat Roughness'].default_value = 0.30
+    bsdf.inputs['Specular IOR Level'].default_value = 0.45
     nt.links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
     return mat
 
@@ -267,8 +285,8 @@ def paper_material(name, color_path, bump_path):
     bsdf.inputs['Sheen Roughness'].default_value = 0.55
     bumpimg = img_node(nt, bump_path, non_color=True)
     bump = nt.nodes.new('ShaderNodeBump')
-    bump.inputs['Strength'].default_value = 0.22
-    bump.inputs['Distance'].default_value = 0.0008
+    bump.inputs['Strength'].default_value = 0.34
+    bump.inputs['Distance'].default_value = 0.0009
     nt.links.new(bumpimg.outputs['Color'], bump.inputs['Height'])
     nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
     nt.links.new(col.outputs['Color'], bsdf.inputs['Base Color'])
@@ -464,7 +482,7 @@ def build_spine(mat):
 def build_stitches(mat):
     """Thread stitches crossing the gutter valley every 25 mm."""
     objs = []
-    z = HINGE_Z - 0.0035
+    z = HINGE_Z + 0.0012
     n = 9
     for k in range(n):
         y = -PAGE_H / 2 + 0.022 + k * (PAGE_H - 0.044) / (n - 1)
@@ -634,8 +652,8 @@ def animate(hinge, cam, focus, mat_blood):
                 (36, (-0.085, -0.400, 0.315)),
                 (72, (0.070, 0.010, 0.196)),
                 (88, (-0.010, -0.300, 0.270)),
-                (104, (-0.045, -0.440, 0.410)),
-                (149, (-0.079, -0.480, 0.445))]
+                (104, (-0.045, -0.350, 0.330)),
+                (149, (-0.079, -0.372, 0.350))]
     for axis in range(3):
         key_bezier(cam, 'location', axis, [(f, v[axis]) for f, v in cam_keys])
 
@@ -643,8 +661,8 @@ def animate(hinge, cam, focus, mat_blood):
                   (36, (0.000, 0.000, 0.018)),
                   (72, (0.078, 0.024, 0.019)),
                   (88, (-0.050, -0.020, 0.024)),
-                  (104, (-0.079, -0.040, 0.022)),
-                  (149, (-0.079, -0.048, 0.021))]
+                  (104, (-0.079, -0.020, 0.022)),
+                  (149, (-0.079, -0.014, 0.021))]
     for axis in range(3):
         key_bezier(focus, 'location', axis, [(f, v[axis]) for f, v in focus_keys])
 

@@ -225,8 +225,8 @@ def build_title():
     core = np.array(mask.filter(ImageFilter.GaussianBlur(9)), dtype=np.float32) / 255.0
     core = np.clip(core * 1.9, 0, 1)
 
-    heart = np.array([0.560, 0.070, 0.090])   # 7A1015
-    thick = np.array([0.239, 0.024, 0.031])   # 3D0608
+    heart = np.array([0.780, 0.060, 0.075])   # 7A1015
+    thick = np.array([0.330, 0.020, 0.026])   # 3D0608
     col = heart[None, None, :] * (1 - core[:, :, None]) + thick[None, None, :] * core[:, :, None]
     rgb = np.clip(col * (0.55 + 0.45 * a[:, :, None]), 0, 1)
 

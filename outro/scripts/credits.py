@@ -45,7 +45,7 @@ def draw_text_layer(w, h, frame):
     size = max(15, int(h * 0.0265))
     f = font(size)
     gap = int(size * 1.62)
-    y0 = int(h * 0.745)
+    y0 = int(h * 0.700)
 
     for i, line in enumerate(LINES):
         a = eased((frame - LINE_IN[i]) / FADE)
@@ -64,7 +64,7 @@ def draw_text_layer(w, h, frame):
         box = d.textbbox((0, 0), CTA, font=cf, direction='rtl', language='ar')
         tw = box[2] - box[0]
         x = (w - tw) // 2 - box[0]
-        y = int(h * 0.905)
+        y = int(h * 0.915)
         d.text((x + 2, y + 3), CTA, font=cf, fill=(0, 0, 0, int(165 * a)),
                direction='rtl', language='ar')
         d.text((x, y), CTA, font=cf, fill=(255, 246, 234, int(225 * a)),
