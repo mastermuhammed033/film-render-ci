@@ -23,8 +23,8 @@ SKY_ROT = float(arg("--skyrot", "0"))
 SUN_E = float(arg("--sun", "0.06"))
 SUN_EL = float(arg("--sunel", "35"))
 SKYDARK = float(arg("--skydark", "0.11"))
-ASPH = float(arg("--asph", "0.45"))
-LAMP_E = float(arg("--lamp", "60000"))
+ASPH = float(arg("--asph", "0.38"))
+LAMP_E = float(arg("--lamp", "130000"))
 LAMP_SZ = float(arg("--lampsize", "34"))
 DBGLIGHT = "--dbglight" in argv
 os.makedirs(OUT, exist_ok=True)
@@ -106,11 +106,18 @@ nt.links.new(bg_ref.outputs[0], mix.inputs[2])
 
 # the camera sees a much darker sky than the ambient the scene receives
 bg_dark = nt.nodes.new("ShaderNodeBackground")
-bg_dark.inputs[1].default_value = SKYDARK
-if env_sky is not None:
-    nt.links.new(env_sky.outputs[0], bg_dark.inputs[0])
-else:
-    bg_dark.inputs[0].default_value = (0.30, 0.34, 0.42, 1)
+# camera sky: a plain grey-blue gradient, no HDRI, no stars (reference look)
+_skyc = nt.nodes.new("ShaderNodeTexCoord")
+_skysep = nt.nodes.new("ShaderNodeSeparateXYZ")
+nt.links.new(_skyc.outputs["Window"], _skysep.inputs[0])
+_skyramp = nt.nodes.new("ShaderNodeValToRGB")
+_skyramp.color_ramp.elements[0].position = 0.35
+_skyramp.color_ramp.elements[0].color = (0.048, 0.058, 0.076, 1)   # 1A1D22 lifted for AgX
+_skyramp.color_ramp.elements[1].position = 0.95
+_skyramp.color_ramp.elements[1].color = (0.095, 0.115, 0.155, 1)   # 2A3038 lifted for AgX
+nt.links.new(_skysep.outputs["Y"], _skyramp.inputs["Fac"])
+nt.links.new(_skyramp.outputs["Color"], bg_dark.inputs[0])
+bg_dark.inputs[1].default_value = 1.0
 mix2 = nt.nodes.new("ShaderNodeMixShader")
 nt.links.new(lp.outputs["Is Camera Ray"], mix2.inputs[0])
 nt.links.new(mix.outputs[0], mix2.inputs[1])
@@ -174,20 +181,13 @@ def asphalt_material():
     if os.path.exists(albedo):
         tex.image = bpy.data.images.load(albedo)
         tex.image.colorspace_settings.name = "sRGB"
-        dark = n.new("ShaderNodeMix")
-        dark.data_type = "RGBA"
-        dark.blend_type = "MULTIPLY"
-        dark.inputs["Factor"].default_value = 0.7
-        l.new(tex.outputs["Color"], dark.inputs[6])
-        dark.inputs[7].default_value = (0.361, 0.376, 0.408, 1)   # #5C6068
-        # extra 0.45: asphalt must be the darkest surface in the frame
-        dark2 = n.new("ShaderNodeMix")
-        dark2.data_type = "RGBA"
-        dark2.blend_type = "MULTIPLY"
-        dark2.inputs["Factor"].default_value = 1.0
-        l.new(dark.outputs[2], dark2.inputs[6])
-        dark2.inputs[7].default_value = (ASPH, ASPH, ASPH, 1)
-        l.new(dark2.outputs[2], bsdf.inputs["Base Color"])
+        # texture straight into base colour; the only darkening is an HSV value
+        # node so the number is one knob and easy to put back
+        hsv = n.new("ShaderNodeHueSaturation")
+        hsv.inputs["Value"].default_value = ASPH
+        l.new(tex.outputs["Color"], hsv.inputs["Color"])
+        l.new(hsv.outputs["Color"], bsdf.inputs["Base Color"])
+        print("PROBE asphalt hsv value", ASPH)
     else:
         bsdf.inputs["Base Color"].default_value = (0.09, 0.09, 0.10, 1)
 
@@ -568,7 +568,7 @@ if cab:
             elif low == "car body":
                 b.inputs["Base Color"].default_value = (*TAXI, 1)
                 b.inputs["Metallic"].default_value = 0.15
-                b.inputs["Roughness"].default_value = 0.50
+                b.inputs["Roughness"].default_value = 0.25
                 b.inputs["Specular IOR Level"].default_value = 0.35
                 # beltline: one thin strip (~12 cm) at mid-height, from the front
                 # door to the rear door, 12 checks over that span in 2 rows
@@ -966,28 +966,6 @@ for m in list(bpy.data.materials):
     if any(k in low for k in ("wall", "roof")):
         add_grunge_and_bevel(m)
         print("PROBE realism", m.name)
-    if "wall" in low:
-        _n, _l, _b = nodes_of(m)
-        for _nd in [x for x in _n if x.type == "MAPPING"]:
-            _n.remove(_nd)
-        _img = next((x for x in _n if x.type == "TEX_IMAGE"), None)
-        if _img is not None and _b is not None:
-            _hs = _n.new("ShaderNodeHueSaturation")
-            _hs.inputs["Value"].default_value = float(arg("--wallgain", "1.6"))
-            _l.new(_img.outputs["Color"], _hs.inputs["Color"])
-            _l.new(_hs.outputs["Color"], _b.inputs["Base Color"])
-            print("PROBE walltex", m.name, _img.image.name if _img.image else "none",
-                  "gain", arg("--wallgain", "1.6"))
-    if "roof" in low:
-        # roofs read too dark against the facade target: lift the albedo, not the light
-        _n, _l, _b = nodes_of(m)
-        if _b is not None and _b.inputs["Base Color"].links:
-            _src = _b.inputs["Base Color"].links[0].from_socket
-            _hs = _n.new("ShaderNodeHueSaturation")
-            _hs.inputs["Value"].default_value = float(arg("--roofgain", "4.0"))
-            _l.new(_src, _hs.inputs["Color"])
-            _l.new(_hs.outputs["Color"], _b.inputs["Base Color"])
-            print("PROBE roofgain", m.name, arg("--roofgain", "4.0"))
 
 # ---------------------------------------------------------------- UV probe
 if house_roots:
@@ -1004,6 +982,23 @@ if house_roots:
         _vs = [d.uv[1] for d in _uv]
         print("PROBE uvm wall %s min(%.3f,%.3f) max(%.3f,%.3f)" % (
             _w.name, min(_us), min(_vs), max(_us), max(_vs)))
+
+# ---------------------------------------------------------------- colour-space audit
+for _m in bpy.data.materials:
+    if not _m.use_nodes:
+        continue
+    for _nd in _m.node_tree.nodes:
+        if _nd.type != "TEX_IMAGE" or _nd.image is None:
+            continue
+        _cs = _nd.image.colorspace_settings.name
+        _role = "base" if any(lk.to_socket.name == "Base Color" for lk in _nd.outputs["Color"].links) else "data"
+        print("PROBE cs", _m.name, _nd.image.name, _cs, _role)
+        if _role == "base" and _cs != "sRGB":
+            _nd.image.colorspace_settings.name = "sRGB"
+            print("PROBE cs fix -> sRGB", _m.name)
+        if _role == "data" and _cs == "sRGB":
+            _nd.image.colorspace_settings.name = "Non-Color"
+            print("PROBE cs fix -> Non-Color", _m.name)
 
 # ---------------------------------------------------------------- texture probe
 def _img_of(matname):
@@ -1068,18 +1063,7 @@ _az = math.atan2(_fwd0.y, _fwd0.x) + math.radians(7.0)   # left of the axis
 _el = math.radians(15.0)
 _moon_dir = Vector((math.cos(_az) * math.cos(_el), math.sin(_az) * math.cos(_el), math.sin(_el)))
 moon_pos = Vector((INTER.x, INTER.y, 0.0)) + _moon_dir * 400.0
-bpy.ops.mesh.primitive_uv_sphere_add(radius=4.5, location=moon_pos, segments=48, ring_count=24)
-moon = bpy.context.object
-mm = bpy.data.materials.new("moon")
-mm.use_nodes = True
-mb = mm.node_tree.nodes["Principled BSDF"]
-mb.inputs["Base Color"].default_value = (0.91, 0.89, 0.85, 1)
-mb.inputs["Roughness"].default_value = 0.9
-mb.inputs["Emission Color"].default_value = (0.910, 0.894, 0.847, 1)   # #E8E4D8
-mb.inputs["Emission Strength"].default_value = 5.0
-moon.data.materials.append(mm)
-moon.visible_shadow = False
-
+print("PROBE moon removed from frame")
 sd = bpy.data.lights.new("moonlight", type="SUN")
 sd.color = (0.486, 0.576, 0.722)   # #7C93B8
 sd.energy = SUN_E
@@ -1187,9 +1171,32 @@ for _key, _val in (("Threshold", 1.0), ("Size", 7), ("Strength", 1.0)):
         except Exception as _e:
             print("PROBE glare skip", _key, _e)
 print("PROBE glare fog_glow threshold 1.0 size 7")
+_em = ct.nodes.new("CompositorNodeEllipseMask")
+_em.width = 1.15
+_em.height = 1.15
+_bl = ct.nodes.new("CompositorNodeBlur")
+try:
+    _bl.filter_type = "GAUSS"
+except Exception:
+    pass
+_bl.size_x = 260
+_bl.size_y = 260
+ct.links.new(_em.outputs[0], _bl.inputs[0])
+_vig = ct.nodes.new("CompositorNodeValToRGB")
+_vig.color_ramp.elements[0].position = 0.05
+_vig.color_ramp.elements[0].color = (0.55, 0.55, 0.55, 1)
+_vig.color_ramp.elements[1].position = 0.70
+_vig.color_ramp.elements[1].color = (1, 1, 1, 1)
+ct.links.new(_bl.outputs[0], _vig.inputs["Fac"])
+_vmul = ct.nodes.new("CompositorNodeMixRGB")
+_vmul.blend_type = "MULTIPLY"
+_vmul.inputs["Fac"].default_value = 1.0
+ct.links.new(_gl.outputs["Image"], _vmul.inputs[1])
+ct.links.new(_vig.outputs[0], _vmul.inputs[2])
 _cmp = ct.nodes.new("CompositorNodeComposite")
 ct.links.new(_rl.outputs["Image"], _gl.inputs["Image"])
-ct.links.new(_gl.outputs["Image"], _cmp.inputs["Image"])
+ct.links.new(_vmul.outputs[0], _cmp.inputs["Image"])
+print("PROBE vignette on")
 
 import time
 FRAMES = [int(x) for x in arg("--frames", str(FRAME)).split(",") if x.strip()]
