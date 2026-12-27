@@ -30,7 +30,8 @@ WALL_PALETTE = [
 
 MATS = ['asphalt', 'sidewalk', 'terrain'] + ['wall_%d' % i for i in range(8)] + ['roof_tar', 'roof_tile', 'glass_dark', 'lit_1', 'lit_2',
         'lit_3', 'lit_4', 'pole', 'glow', 'car_body', 'car_glass', 'chrome', 'ground_aerial', 'roof_aerial',
-        'taillight', 'leaf', 'bark', 'grass', 'gold', 'ring_red']
+        'taillight', 'leaf', 'bark', 'grass', 'gold', 'ring_red',
+        'lit_5', 'lit_6', 'lit_fluor', 'lit_curtain', 'ring_glow']
 MI = {name: i for i, name in enumerate(MATS)}
 
 WORLD_HEX = (0x10 / 255.0, 0x1A / 255.0, 0x33 / 255.0)
@@ -42,10 +43,12 @@ SUN_AZIM_DEG = 312.0
 LAMP_K = 2800
 LAMP_W = 11000.0
 LAMP_RADIUS = 0.45
-LIT_FRACTION = 0.28
+LIT_FRACTION = 0.36   # max per-building lit share; mean lands ~0.14
+LIT_PICK = ['lit_1', 'lit_2', 'lit_3', 'lit_4', 'lit_5', 'lit_6', 'lit_fluor', 'lit_curtain']
+LIT_W = [30, 24, 14, 10, 5, 3, 4, 10]
 WIN_K_RANGE = (2700, 3500)
 WIN_STRENGTH_RANGE = (3.2, 6.0)
-EXPOSURE = 0.78
+EXPOSURE = 0.88
 GLARE_THRESHOLD = 6.5
 GLARE_MIX = -0.62
 GLARE_SIZE = 6
@@ -252,14 +255,23 @@ def build_materials(tex_dir):
     bsdf.inputs['Specular IOR Level'].default_value = 0.6
     mats['glass_dark'] = m
 
-    rng = random.Random(1969)
-    for i in range(4):
-        temp = rng.uniform(*WIN_K_RANGE)
-        strength = rng.uniform(*WIN_STRENGTH_RANGE)
-        m = _emission('lit_%d' % (i + 1), blackbody_rgb(temp), strength)
+    # 1969 window light: mostly dim tungsten, a few bright rooms, a little
+    # fluorescent, and some curtained panes that barely glow.
+    for name, temp, strength, tint in (
+            ('lit_1', 2700, 0.38, None),
+            ('lit_2', 2850, 0.55, None),
+            ('lit_3', 2750, 0.80, None),
+            ('lit_4', 3050, 1.40, None),
+            ('lit_5', 3250, 2.40, None),
+            ('lit_6', 3400, 3.60, None),
+            ('lit_fluor', 4400, 1.10, (0.86, 1.0, 0.93)),
+            ('lit_curtain', 2900, 0.16, (1.0, 0.86, 0.70))):
+        col = tint if tint else blackbody_rgb(temp)
+        m = _emission(name, col, strength)
         m['kelvin'] = round(temp, 1)
         m['strength'] = round(strength, 3)
-        mats['lit_%d' % (i + 1)] = m
+        mats[name] = m
+    mats['ring_glow'] = _emission('ring_glow', (0.85, 0.06, 0.05), 0.16)
 
     m = bpy.data.materials.new('pole')
     nt, bsdf = _node_tree(m)
@@ -630,6 +642,8 @@ def build_buildings(buildings, dem, mats, index, radius, rng_seed=1969):
         if b['roof_shape'] == 'flat':
             roof_h = 0.0
         eave = base + 1.2 + (height - roof_h)
+        # uneven occupancy: some houses fully lit, most almost dark
+        lit_share = (rng.random() ** 1.6) * LIT_FRACTION
         wall_idx = rng.randrange(len(WALL_PALETTE))
         wall_mat = MI['wall_%d' % wall_idx]
         roof_mat = MI['roof_aerial'] if 'roof_aerial' in mats else (MI['roof_tile'] if rng.random() < 0.18 else MI['roof_tar'])
@@ -670,8 +684,8 @@ def build_buildings(buildings, dem, mats, index, radius, rng_seed=1969):
                     z0, z1 = zc - win_h * 0.5, zc + win_h * 0.5
                     c0 = (wcx - ux * half + nx * off, wcy - uy * half + ny * off)
                     c1 = (wcx + ux * half + nx * off, wcy + uy * half + ny * off)
-                    if rng.random() < LIT_FRACTION:
-                        mat = MI['lit_%d' % (1 + rng.randrange(4))]
+                    if rng.random() < lit_share:
+                        mat = MI[LIT_PICK[rng.choices(range(len(LIT_PICK)), LIT_W)[0]]]
                         lit += 1
                     else:
                         mat = MI['glass_dark']
@@ -772,13 +786,14 @@ def _cyl(bm, cx, cy, z, r, h, mat, sides=6):
 
 
 def _conifer(bm, x, y, z, h, rng):
-    trunk_h = h * 0.28
-    _cyl(bm, x, y, z, h * 0.022, trunk_h, MI['bark'], 5)
+    trunk_h = h * 0.24
+    _cyl(bm, x, y, z, h * 0.026, trunk_h, MI['bark'], 5)
+    lean = rng.uniform(0.86, 1.14)
     for i in range(3):
         t = i / 3.0
-        zz = z + trunk_h * 0.6 + t * h * 0.62
-        rr = h * (0.17 - 0.045 * i) * rng.uniform(0.85, 1.15)
-        _cone(bm, x, y, zz, rr, h * (0.46 - 0.07 * i), MI['leaf'], 7)
+        zz = z + trunk_h * 0.55 + t * h * 0.55
+        rr = h * (0.215 - 0.040 * i) * rng.uniform(0.82, 1.18) * lean
+        _cone(bm, x, y, zz, rr, h * (0.40 - 0.045 * i), MI['leaf'], 9)
 
 
 def _broadleaf(bm, x, y, z, h, rng):
@@ -848,9 +863,9 @@ def build_vegetation(data, dem, mats, index, radius):
             continue
         z = dem.sample(x, y)
         if rng.random() < 0.55:
-            _conifer(bm, x, y, z, rng.uniform(9, 16), rng)
+            _conifer(bm, x, y, z, rng.uniform(6, 11), rng)
         else:
-            _broadleaf(bm, x, y, z, rng.uniform(7, 12), rng)
+            _broadleaf(bm, x, y, z, rng.uniform(5, 9.5), rng)
         count += 1
     for poly in data['grass']:
         xs = [p[0] for p in poly]
@@ -865,7 +880,7 @@ def build_vegetation(data, dem, mats, index, radius):
                     continue
                 if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) > radius:
                     continue
-                _broadleaf(bm, px, py, dem.sample(px, py), rng.uniform(7, 13), rng)
+                _broadleaf(bm, px, py, dem.sample(px, py), rng.uniform(4.5, 9), rng)
                 count += 1
     for poly in data['woods']:
         xs = [p[0] for p in poly]
@@ -880,7 +895,7 @@ def build_vegetation(data, dem, mats, index, radius):
                     continue
                 if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) > radius:
                     continue
-                _conifer(bm, px, py, dem.sample(px, py), rng.uniform(10, 19), rng)
+                _conifer(bm, px, py, dem.sample(px, py), rng.uniform(7, 13), rng)
                 count += 1
     # Presidio edge north of Washington St: OSM carries almost no tree nodes here,
     # so the ground reads as a bare pale slab. Fill unbuilt land with trees.
@@ -905,7 +920,7 @@ def build_vegetation(data, dem, mats, index, radius):
                 continue
             if rng.random() > 0.62:
                 continue
-            _conifer(bm, px, py, dem.sample(px, py), rng.uniform(11, 20), rng)
+            _conifer(bm, px, py, dem.sample(px, py), rng.uniform(6.5, 12), rng)
             fill += 1
     count += fill
     me = bpy.data.meshes.new('vegetation')
@@ -1115,6 +1130,12 @@ def build_ring_and_route(roads, dem, mats):
     ring = bpy.context.object
     ring.name = 'ring'
     ring.data.materials.append(mats['ring_red'])
+    bpy.ops.mesh.primitive_torus_add(major_radius=11.0, minor_radius=2.3,
+                                     major_segments=64, minor_segments=10,
+                                     location=(O.RING_XY[0], O.RING_XY[1], z + 0.30))
+    halo = bpy.context.object
+    halo.name = 'ring_halo'
+    halo.data.materials.append(mats['ring_glow'])
     best = None
     for road in roads:
         for p in O.densify(road['pts'], 6.0):
