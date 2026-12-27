@@ -19,11 +19,9 @@ LINES = [
     '«Cryptic Sorrow» — Kevin MacLeod (incompetech.com) — CC BY 4.0',
     'creativecommons.org/licenses/by/4.0',
 ]
-CTA = 'تحبوا الفيديو الجاي عن إيه؟'
 
 # frame each line starts to come up, and how long the fade takes
 LINE_IN = [104, 113, 122]
-CTA_IN = 131
 FADE = 8
 
 
@@ -45,7 +43,7 @@ def draw_text_layer(w, h, frame):
     size = max(13, int(h * 0.0195))
     f = font(size)
     gap = int(size * 1.70)
-    y0 = int(h * 0.545)
+    y0 = int(h * 0.615)
 
     for i, line in enumerate(LINES):
         a = eased((frame - LINE_IN[i]) / FADE)
@@ -57,18 +55,6 @@ def draw_text_layer(w, h, frame):
         y = y0 + i * gap
         d.text((x + 1, y + 2), line, font=f, fill=(0, 0, 0, int(150 * a)))
         d.text((x, y), line, font=f, fill=(255, 248, 238, int(175 * a)))
-
-    a = eased((frame - CTA_IN) / (FADE + 4))
-    if a > 0:
-        cf = font(int(h * 0.046), arabic=True)
-        box = d.textbbox((0, 0), CTA, font=cf, direction='rtl', language='ar')
-        tw = box[2] - box[0]
-        x = (w - tw) // 2 - box[0]
-        y = int(h * 0.690)
-        d.text((x + 2, y + 3), CTA, font=cf, fill=(0, 0, 0, int(165 * a)),
-               direction='rtl', language='ar')
-        d.text((x, y), CTA, font=cf, fill=(255, 246, 234, int(225 * a)),
-               direction='rtl', language='ar')
 
     return layer.filter(ImageFilter.GaussianBlur(0.4))
 

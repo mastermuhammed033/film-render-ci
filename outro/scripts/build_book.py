@@ -416,14 +416,14 @@ def blood_material():
     nt.links.new(bsdf.outputs['BSDF'], mix.inputs[2])
 
     bump = nt.nodes.new('ShaderNodeBump')
-    bump.inputs['Strength'].default_value = 0.30
-    bump.inputs['Distance'].default_value = 0.0004
+    bump.inputs['Strength'].default_value = 0.10
+    bump.inputs['Distance'].default_value = 0.00015
     nt.links.new(core.outputs['Color'], bump.inputs['Height'])
 
     nt.links.new(col.outputs['Color'], bsdf.inputs['Base Color'])
     nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
     bsdf.inputs['Emission Color'].default_value = (0.55, 0.020, 0.018, 1)
-    bsdf.inputs['Emission Strength'].default_value = 0.55
+    bsdf.inputs['Emission Strength'].default_value = 0.30
     bsdf.inputs['Roughness'].default_value = 0.10
     bsdf.inputs['Coat Weight'].default_value = 0.95
     bsdf.inputs['Coat Roughness'].default_value = 0.05

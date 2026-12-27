@@ -218,7 +218,7 @@ def build_title():
     tw, th = bb[2] - bb[0], bb[3] - bb[1]
     d.text(((W - tw) / 2 - bb[0], (H - th) / 2 - bb[1]), txt, font=fnt,
            fill=255, direction='rtl', language='ar')
-    mask = mask.filter(ImageFilter.GaussianBlur(0.6))
+    mask = mask.filter(ImageFilter.GaussianBlur(2.2))
 
     a = np.array(mask, dtype=np.float32) / 255.0
     # thickness: the middle of each stroke is deeper and darker than its edge
@@ -230,9 +230,9 @@ def build_title():
     col = heart[None, None, :] * (1 - core[:, :, None]) + thick[None, None, :] * core[:, :, None]
     rgb = np.clip(col * (0.55 + 0.45 * a[:, :, None]), 0, 1)
 
-    stain = mask.filter(ImageFilter.GaussianBlur(26))
+    stain = mask.filter(ImageFilter.GaussianBlur(46))
     sa = np.array(stain, dtype=np.float32) / 255.0
-    Image.fromarray((np.clip(sa * 1.15, 0, 1) * 255).astype(np.uint8)).save(
+    Image.fromarray((np.clip(sa * 1.0, 0, 1) * 255).astype(np.uint8)).save(
         os.path.join(DATA, 'title_stain.png'))
     to_img(rgb).save(os.path.join(DATA, 'title_color.png'))
     Image.fromarray((a * 255).astype(np.uint8)).save(os.path.join(DATA, 'title_alpha.png'))
