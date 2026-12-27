@@ -7,7 +7,9 @@ set -euo pipefail
 START="${1:?start}"; END="${2:?end}"; OUT="${3:?out}"; BANDS="${4:-2}"
 WORK=/workspace/zodiac
 
-mkdir -p "$WORK" "$OUT"
+sudo mkdir -p "$WORK"
+sudo chown "$USER" "$WORK"
+mkdir -p "$OUT"
 cp -r /tmp/scene/. "$WORK"/
 cp "$WORK/popupshot.blend" "$WORK/wide-approved.blend"
 cd "$WORK"
