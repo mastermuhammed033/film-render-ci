@@ -34,14 +34,21 @@ scene.cycles.samples = SAMPLES
 scene.cycles.use_denoising = True
 scene.cycles.denoiser = "OPENIMAGEDENOISE"
 scene.cycles.use_adaptive_sampling = True
-scene.cycles.adaptive_threshold = 0.035
+scene.cycles.adaptive_threshold = 0.02
+scene.cycles.adaptive_min_samples = 8
 scene.cycles.max_bounces = 4
 scene.cycles.diffuse_bounces = 2
-scene.cycles.glossy_bounces = 3
-scene.cycles.transmission_bounces = 2
+scene.cycles.glossy_bounces = 2
+scene.cycles.transmission_bounces = 0
+scene.cycles.volume_bounces = 0
+scene.cycles.caustics_reflective = False
+scene.cycles.caustics_refractive = False
+scene.render.use_persistent_data = True
 scene.render.resolution_x = RES_X
 scene.render.resolution_y = RES_Y
 scene.render.resolution_percentage = 100
+scene.render.use_border = False
+scene.render.use_crop_to_border = False
 scene.render.image_settings.file_format = "PNG"
 scene.view_settings.view_transform = "AgX"
 scene.view_settings.look = "AgX - Punchy"
@@ -76,7 +83,7 @@ else:
     bg_sky.inputs[0].default_value = (0.004, 0.005, 0.008, 1)
 
 bg_ref = nt.nodes.new("ShaderNodeBackground")
-bg_ref.inputs[1].default_value = 0.06
+bg_ref.inputs[1].default_value = 0.15
 hdr_path = os.path.join(ASSETS, "qwantani_sunset_2k.hdr")
 if os.path.exists(hdr_path):
     env2 = nt.nodes.new("ShaderNodeTexEnvironment")
@@ -198,7 +205,22 @@ def asphalt_material():
     nmix.inputs["Factor"].default_value = 0.28
     l.new(rfac, nmix.inputs[6])
     l.new(noise.outputs["Fac"], nmix.inputs[7])
-    l.new(nmix.outputs[2], bsdf.inputs["Roughness"])
+    # fresnel-aware roughness: facing the camera stays glossy, grazing angles go matte
+    lw = n.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.35
+    g = n.new("ShaderNodeValToRGB")
+    g.color_ramp.elements[0].position = 0.15
+    g.color_ramp.elements[0].color = (0.15, 0.15, 0.15, 1)
+    g.color_ramp.elements[1].position = 0.95
+    g.color_ramp.elements[1].color = (0.45, 0.45, 0.45, 1)
+    l.new(lw.outputs["Facing"], g.inputs["Fac"])
+    fmix = n.new("ShaderNodeMix")
+    fmix.data_type = "RGBA"
+    fmix.inputs["Factor"].default_value = 0.55
+    l.new(nmix.outputs[2], fmix.inputs[6])
+    l.new(g.outputs["Color"], fmix.inputs[7])
+    l.new(lw.outputs["Facing"], fmix.inputs[0])
+    l.new(fmix.outputs[2], bsdf.inputs["Roughness"])
 
     if os.path.exists(albedo):
         bump = n.new("ShaderNodeBump")
@@ -213,7 +235,7 @@ def asphalt_material():
 
 ASPHALT = asphalt_material()
 CONCRETE = principled("concrete", (0.09, 0.088, 0.085), 0.82)
-METAL = principled("metal", (0.22, 0.22, 0.23), 0.4, 1.0)
+METAL = principled("metal", (0.34, 0.34, 0.35), 0.42, 0.85)
 
 # ---------------------------------------------------------------- plan frame
 # x = east, y = north, z = up.  OSM pts are (x, south) so y = -south.
@@ -345,6 +367,7 @@ order = ["rowhouse_stoop", "rowhouse_bay", "house_v2_victorian", "rowhouse_corne
 
 s_cursor = -26.0
 placed = 0
+house_roots = []
 for i, key in enumerate(order):
     if key not in glbs:
         continue
@@ -369,9 +392,22 @@ for i, key in enumerate(order):
     if i == 0:
         b = world_bounds(root)
         print(f"PROBE house0 w={w:.1f} depth={dep:.1f} h={b[5]-b[4]:.1f} loc=({root.location.x:.1f},{root.location.y:.1f})")
+    house_roots.append(root)
     s_cursor += w + 0.35
     placed += 1
 print("PROBE houses placed", placed, "cursor", round(s_cursor, 1))
+if house_roots:
+    near = min(house_roots, key=lambda r: (r.location - INTER).length)
+    nmesh = 0
+    for ob in [near] + list(near.children_recursive):
+        if ob.type == "MESH":
+            bv = ob.modifiers.new("bev", "BEVEL")
+            bv.width = 0.02
+            bv.segments = 2
+            bv.limit_method = "ANGLE"
+            bv.angle_limit = math.radians(40)
+            nmesh += 1
+    print("PROBE bevel house", near.name, "meshes", nmesh)
 
 for m in bpy.data.materials:
     low = m.name.lower()
@@ -380,7 +416,7 @@ for m in bpy.data.materials:
         b = m.node_tree.nodes.get("Principled BSDF")
         if b is not None:
             b.inputs["Roughness"].default_value = 0.08
-            b.inputs["Transmission Weight"].default_value = 0.9
+            b.inputs["Transmission Weight"].default_value = 0.0
             print("PROBE glassmat", m.name)
 
 # ---------------------------------------------------------------- the cab
@@ -434,9 +470,10 @@ if cab:
             if b is None:
                 continue
             if "glass" in low:
-                b.inputs["Base Color"].default_value = (0.75, 0.78, 0.8, 1)
-                b.inputs["Roughness"].default_value = 0.05
-                b.inputs["Transmission Weight"].default_value = 0.85
+                b.inputs["Base Color"].default_value = (0.02, 0.024, 0.03, 1)
+                b.inputs["Roughness"].default_value = 0.08
+                b.inputs["Specular IOR Level"].default_value = 1.0
+                b.inputs["Transmission Weight"].default_value = 0.0
                 kind = "glass"
             elif low == "car body":
                 b.inputs["Base Color"].default_value = (*TAXI, 1)
@@ -450,7 +487,7 @@ if cab:
                 kind = "rim"
             elif "int lamp" in low:
                 b.inputs["Emission Color"].default_value = (*hexc("FFD9A0"), 1)
-                b.inputs["Emission Strength"].default_value = 3.0
+                b.inputs["Emission Strength"].default_value = 0.6
                 kind = "salon-lamp"
             elif "black window" in low:
                 b.inputs["Base Color"].default_value = (0.01, 0.01, 0.01, 1)
@@ -476,39 +513,61 @@ if cab:
                 kind = "taxi"
             print(f"PROBE cabmat {m.name} -> {kind}")
 
-# cab interior light (salon, doors open)
+# cab interior light: a small warm area light inside the salon
 if cab:
-    ld = bpy.data.lights.new("salon", type="POINT")
-    ld.energy = 55.0
-    ld.color = (1.0, 0.72, 0.42)
-    ld.shadow_soft_size = 0.12
+    ld = bpy.data.lights.new("salon", type="AREA")
+    ld.shape = "RECTANGLE"
+    ld.size = 0.3
+    ld.size_y = 0.3
+    ld.energy = 15.0
+    ld.color = (1.0, 0.85, 0.63)
     lo = bpy.data.objects.new("salon", ld)
     bpy.context.collection.objects.link(lo)
-    lo.location = Vector((cab_c.x, cab_c.y, 1.35))
+    lo.location = Vector((cab_c.x, cab_c.y, 1.30))
+    lo.rotation_euler = (0, 0, 0)
+
+# rim light behind the cab so the silhouette separates from the black
+if cab:
+    rd = bpy.data.lights.new("rim", type="AREA")
+    rd.shape = "RECTANGLE"
+    rd.size = 1.2
+    rd.size_y = 0.4
+    rd.energy = 30.0
+    rd.color = (1.0, 0.88, 0.70)
+    ro = bpy.data.objects.new("rim", rd)
+    bpy.context.collection.objects.link(ro)
+    rim_pos = Vector((cab_c.x, cab_c.y, 0)) + AXIS * -3.2 + SIDE * 2.6
+    ro.location = Vector((rim_pos.x, rim_pos.y, 1.1))
+    ro.rotation_mode = "QUATERNION"
+    ro.rotation_quaternion = (Vector((cab_c.x, cab_c.y, 1.0)) - ro.location).normalized().to_track_quat("-Z", "Y")
 
 # ---------------------------------------------------------------- the one lamp
-LAMP_S = 3.5                      # metres along the street from the cab
-lamp_plan = INTER - SIDE * 7.9 + AXIS * LAMP_S
-POLE_H = 7.0
-bpy.ops.mesh.primitive_cylinder_add(radius=0.09, depth=POLE_H,
+LAMP_S = 4.0                      # metres along the street from the cab
+lamp_plan = INTER + SIDE * 5.4 + AXIS * LAMP_S
+POLE_H = 7.6
+pole_mat = principled("polepaint", hexc("43474F"), 0.5)
+_pb = pole_mat.node_tree.nodes["Principled BSDF"]
+_pb.inputs["Metallic"].default_value = 0.0
+_pb.inputs["Specular IOR Level"].default_value = 0.5
+bpy.ops.mesh.primitive_cylinder_add(radius=0.12, depth=POLE_H,
                                     location=(lamp_plan.x, lamp_plan.y, POLE_H / 2))
 pole = bpy.context.object
-pole.data.materials.append(METAL)
-arm_len = 1.9
+pole.data.materials.append(pole_mat)
+arm_len = 2.6
 bpy.ops.mesh.primitive_cylinder_add(radius=0.055, depth=arm_len,
-                                    location=(lamp_plan.x + SIDE.x * arm_len / 2,
-                                              lamp_plan.y + SIDE.y * arm_len / 2,
+                                    location=(lamp_plan.x - SIDE.x * arm_len / 2,
+                                              lamp_plan.y - SIDE.y * arm_len / 2,
                                               POLE_H - 0.1))
 arm = bpy.context.object
 arm.rotation_euler = (0, math.pi / 2, math.atan2(SIDE.y, SIDE.x))
-arm.data.materials.append(METAL)
-head = Vector((lamp_plan.x + SIDE.x * arm_len, lamp_plan.y + SIDE.y * arm_len, POLE_H - 0.16))
+arm.data.materials.append(pole_mat)
+head = Vector((lamp_plan.x - SIDE.x * arm_len, lamp_plan.y - SIDE.y * arm_len, POLE_H - 0.16))
 
 ld = bpy.data.lights.new("sodium", type="SPOT")
 ld.color = (1.0, 0.60, 0.24)
 ld.energy = 12000.0
 ld.shadow_soft_size = 0.18
-ld.spot_size = math.radians(50)
+ld.spot_size = math.radians(65)
 ld.spot_blend = 0.85
 light = bpy.data.objects.new("sodium", ld)
 bpy.context.collection.objects.link(light)
@@ -521,7 +580,24 @@ bulb_mat = principled("bulb", (1.0, 0.7, 0.4), 0.4)
 bb = bulb_mat.node_tree.nodes["Principled BSDF"]
 bb.inputs["Emission Color"].default_value = (1.0, 0.62, 0.26, 1)
 bb.inputs["Emission Strength"].default_value = 40.0
-bpy.ops.mesh.primitive_uv_sphere_add(radius=0.16, location=head)
+# the lamp's own spill, so the pole and arm read against the black
+pd = bpy.data.lights.new("spill", type="POINT")
+pd.energy = 140.0
+pd.color = (1.0, 0.66, 0.32)
+pd.shadow_soft_size = 0.2
+po = bpy.data.objects.new("spill", pd)
+bpy.context.collection.objects.link(po)
+po.location = head + Vector((0, 0, -0.60))
+
+pt2 = bpy.data.lights.new("shaft", type="POINT")
+pt2.energy = 70.0
+pt2.color = (1.0, 0.66, 0.32)
+pt2.shadow_soft_size = 0.3
+po2 = bpy.data.objects.new("shaft", pt2)
+bpy.context.collection.objects.link(po2)
+po2.location = Vector((lamp_plan.x - SIDE.x * 0.42, lamp_plan.y - SIDE.y * 0.42, POLE_H - 0.35))
+
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.20, location=head)
 bpy.context.object.data.materials.append(bulb_mat)
 
 # ---------------------------------------------------------------- lit windows on the facades
@@ -608,9 +684,10 @@ def setup_house_material(m):
         l.new(rr.outputs["Color"], b.inputs["Roughness"])
         return "trim"
     if low.startswith("window") or low == "glass":
-        b.inputs["Base Color"].default_value = (0.95, 0.96, 0.97, 1)
-        b.inputs["Transmission Weight"].default_value = 0.92
-        b.inputs["Roughness"].default_value = 0.03
+        b.inputs["Base Color"].default_value = (*hexc("0B0D10"), 1)
+        b.inputs["Transmission Weight"].default_value = 0.0
+        b.inputs["Roughness"].default_value = 0.08
+        b.inputs["Specular IOR Level"].default_value = 1.0
         b.inputs["IOR"].default_value = 1.45
         # glazing bars, faked in the shader: two band patterns crossed
         co = tex_coord(n, l)
@@ -638,8 +715,8 @@ def setup_house_material(m):
         mixc.data_type = "RGBA"
         mixc.inputs["Factor"].default_value = 0.0
         l.new(bar.outputs["Color"], mixc.inputs[0])
-        mixc.inputs[6].default_value = (0.95, 0.96, 0.97, 1)
-        mixc.inputs[7].default_value = (*hexc("20201E"), 1)
+        mixc.inputs[6].default_value = (*hexc("0B0D10"), 1)
+        mixc.inputs[7].default_value = (*hexc("05060A"), 1)
         l.new(mixc.outputs[2], b.inputs["Base Color"])
         bump = n.new("ShaderNodeBump")
         bump.inputs["Strength"].default_value = 0.6
@@ -717,13 +794,7 @@ def add_grunge_and_bevel(m):
     l.new(ramp.outputs["Color"], rmix.inputs[0])
     l.new(rmix.outputs[2], rough)
 
-    bev = n.new("ShaderNodeBevel")
-    bev.samples = 8
-    bev.inputs["Radius"].default_value = 0.02
-    nrm = b.inputs["Normal"]
-    if nrm.links:
-        l.new(nrm.links[0].from_socket, bev.inputs["Normal"])
-    l.new(bev.outputs[0], nrm)
+    # (bevel moved to a modifier on the nearest house only)
 
 for m in list(bpy.data.materials):
     if not m.use_nodes:
@@ -775,7 +846,7 @@ vol.node_tree.links.new(pv.outputs[0], vn["Material Output"].inputs["Volume"])
 haze.data.materials.append(vol)
 
 # ---------------------------------------------------------------- camera (built, not guessed)
-D_CAM = 11.0
+D_CAM = 20.0
 cam_data = bpy.data.cameras.new("cam")
 cam_data.lens = 35.0
 cam_data.sensor_width = 36.0
@@ -786,9 +857,10 @@ scene.camera = cam
 cam_data.dof.use_dof = True
 cam_data.dof.aperture_fstop = 5.6
 
-LAT = 5.2
+LAT = 2.0
 cam_plan = Vector((cab_c.x, cab_c.y, 0)) - AXIS * D_CAM + SIDE * LAT
-look = Vector((cab_c.x, cab_c.y, 0)) + AXIS * 6.0 - SIDE * 0.6
+look_plan = INTER + AXIS * 20.0 + SIDE * 1.4
+look = Vector((look_plan.x, look_plan.y, 0.0))
 cam.location = Vector((cam_plan.x, cam_plan.y, 1.50))
 look.z = roof - 0.15
 fwd = (look - Vector(cam.location)).normalized()
@@ -803,6 +875,11 @@ for nm, ob in (("cab", cab),):
     bb2 = world_bounds(ob)
     c = Vector(((bb2[0] + bb2[1]) / 2, (bb2[2] + bb2[3]) / 2, (bb2[4] + bb2[5]) / 2))
     nd = world_to_camera_view(scene, cam, c)
+    print(f"PROBE NDC {nm} x={nd.x:.2f} y={nd.y:.2f} depth={nd.z:.2f}")
+for nm, pt in (("pole_base", Vector((lamp_plan.x, lamp_plan.y, 0.0))),
+               ("pole_top", Vector((lamp_plan.x, lamp_plan.y, POLE_H))),
+               ("head", head)):
+    nd = world_to_camera_view(scene, cam, pt)
     print(f"PROBE NDC {nm} x={nd.x:.2f} y={nd.y:.2f} depth={nd.z:.2f}")
 print("PROBE spotdir %.2f %.2f %.2f head=(%.1f,%.1f,%.1f)" % ((aim.normalized()).x, (aim.normalized()).y, (aim.normalized()).z, head.x, head.y, head.z))
 if cab:
@@ -822,7 +899,15 @@ if DBGLIGHT:
     bpy.context.collection.objects.link(so)
     so.rotation_euler = (math.radians(55), 0, math.radians(30))
 
-scene.frame_set(FRAME)
-scene.render.filepath = os.path.join(OUT, "frame_%04d.png" % FRAME)
-bpy.ops.render.render(write_still=True)
-print("PROBE rendered", scene.render.filepath)
+import time
+FRAMES = [int(x) for x in arg("--frames", str(FRAME)).split(",") if x.strip()]
+print(f"PROBE res {scene.render.resolution_x}x{scene.render.resolution_y} "
+      f"pct {scene.render.resolution_percentage} samples {scene.cycles.samples}")
+for fr in FRAMES:
+    scene.frame_set(fr)
+    scene.render.filepath = os.path.join(OUT, "frame_%04d.png" % fr)
+    t0 = time.time()
+    bpy.ops.render.render(write_still=True)
+    dt = time.time() - t0
+    print(f"PROBE frametime {fr} {dt:.1f}s")
+    print("PROBE rendered", scene.render.filepath)
