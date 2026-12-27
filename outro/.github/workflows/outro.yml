@@ -1,0 +1,207 @@
+name: outro
+
+# Shot 28 - the CLOSED FILES outro book. 149 frames at 24 fps, 1440x810.
+# The scene is built from scratch on every run (no binary assets beyond the
+# paper textures and the leather maps that are committed under outro/data).
+# Frames are rendered on CPU Cycles in shards, then graded with the credit
+# block and assembled to H.264. Everything lands back in this public repo.
+
+on:
+  push:
+    paths:
+      - 'outro/**'
+      - '.github/workflows/outro.yml'
+  workflow_dispatch:
+    inputs:
+      frames:
+        description: 'Comma separated frames for a look check (empty = all 149)'
+        default: ''
+      samples:
+        description: Cycles samples
+        default: '48'
+      res_x:
+        description: Width
+        default: '1440'
+      res_y:
+        description: Height
+        default: '810'
+      tag:
+        description: Output tag
+        default: 'v1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: outro-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Blender tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2.3-linux-x64.tar.xz
+          key: blender-4.2.3-linux-x64
+      - name: Install Blender 4.2.3
+        run: bash cart51/scripts/install_blender.sh 4.2.3
+      - name: Toolchain
+        run: python3 -m pip install --quiet pillow numpy
+      - name: Build the paper and the name
+        run: python3 outro/scripts/make_pages.py
+      - name: Build the scene
+        run: |
+          set -o pipefail
+          blender -b --python outro/scripts/build_book.py -- \
+            --out /tmp/outro.blend \
+            --res-x "${{ inputs.res_x || '1440' }}" \
+            --res-y "${{ inputs.res_y || '810' }}" \
+            --samples "${{ inputs.samples || '48' }}" 2>&1 | tee /tmp/build.log
+          grep -E '^BUILD_OK' /tmp/build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scene
+          path: /tmp/outro.blend
+          retention-days: 3
+
+  frames:
+    needs: build
+    if: ${{ inputs.frames == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Blender tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2.3-linux-x64.tar.xz
+          key: blender-4.2.3-linux-x64
+      - name: Install Blender 4.2.3
+        run: bash cart51/scripts/install_blender.sh 4.2.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: scene
+          path: /tmp
+      - name: Render this shard
+        run: |
+          set -euo pipefail
+          START=$(( ${{ matrix.shard }} * 10 + 1 ))
+          END=$(( START + 9 ))
+          if [ "$END" -gt 149 ]; then END=149; fi
+          blender -b /tmp/outro.blend --python outro/scripts/render_frames.py -- \
+            --out /tmp/frames --start "$START" --end "$END" \
+            --samples "${{ inputs.samples || '48' }}" \
+            --res-x "${{ inputs.res_x || '1440' }}" --res-y "${{ inputs.res_y || '810' }}" \
+            2>&1 | tee /tmp/anim.log
+          grep -E 'ANIM_REPORT' /tmp/anim.log || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.shard }}
+          path: /tmp/frames
+          retention-days: 3
+
+  stills:
+    needs: build
+    if: ${{ inputs.frames != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Blender tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2.3-linux-x64.tar.xz
+          key: blender-4.2.3-linux-x64
+      - name: Install Blender 4.2.3
+        run: bash cart51/scripts/install_blender.sh 4.2.3
+      - name: Toolchain
+        run: python3 -m pip install --quiet pillow numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: scene
+          path: /tmp
+      - name: Render the requested frames
+        run: |
+          set -o pipefail
+          blender -b /tmp/outro.blend --python outro/scripts/render_frames.py -- \
+            --out /tmp/frames --frames "${{ inputs.frames }}" \
+            --samples "${{ inputs.samples || '48' }}" \
+            --res-x "${{ inputs.res_x || '1440' }}" --res-y "${{ inputs.res_y || '810' }}" \
+            2>&1 | tee /tmp/anim.log
+          grep -E 'ANIM_REPORT' /tmp/anim.log || true
+      - name: Credit block
+        run: |
+          python3 outro/scripts/credits.py --frames /tmp/frames \
+            --start 1 --end 149 --out /tmp/graded
+          ls -la /tmp/graded
+      - uses: actions/upload-artifact@v4
+        with:
+          name: outro-stills
+          path: /tmp/graded
+          if-no-files-found: error
+
+  assemble:
+    needs: frames
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: /tmp/all
+          merge-multiple: true
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Toolchain
+        run: python3 -m pip install --quiet pillow numpy
+      - name: Check every frame arrived
+        run: |
+          set -euo pipefail
+          missing=""
+          for n in $(seq 1 149); do
+            f=$(printf "/tmp/all/frame_%04d.png" "$n")
+            [ -f "$f" ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then echo "MISSING:$missing"; exit 1; fi
+          echo "all 149 frames present"
+      - name: Credit block on every frame
+        run: python3 outro/scripts/credits.py --frames /tmp/all --start 1 --end 149 --out /tmp/graded
+      - name: Encode and publish
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || 'v1' }}"
+          mkdir -p "outro/renders/$TAG"
+          cp /tmp/graded/frame_*.png "outro/renders/$TAG/"
+          cp "/tmp/graded/frame_0149.png" "outro/renders/outro_last_frame_$TAG.png"
+          ffmpeg -y -framerate 24 -i "/tmp/graded/frame_%04d.png" \
+            -c:v libx264 -pix_fmt yuv420p -crf 16 -preset slow -movflags +faststart \
+            "outro/renders/outro_book_149f_1440x810_$TAG.mp4"
+          cp "/tmp/all/frame_0104.png" "outro/renders/outro_still_$TAG.png" || true
+          ls -la outro/renders
+          git config user.name "outro"
+          git config user.email "outro@users.noreply.github.com"
+          git add -f outro/renders
+          if git diff --cached --quiet; then echo "nothing new"; else
+            git commit -m "outro: book shot 28 ($TAG, run ${{ github.run_id }})"
+            ok=0
+            for i in 1 2 3 4 5; do
+              if git pull --rebase --autostash -q && git push; then ok=1; break; fi
+              echo "push attempt $i failed"; sleep 8
+            done
+            [ "$ok" = "1" ] || { echo "PUBLISH FAILED"; exit 1; }
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: outro-video
+          path: outro/renders
+          if-no-files-found: error
