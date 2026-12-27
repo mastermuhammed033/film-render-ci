@@ -1,0 +1,88 @@
+name: cart51
+
+# Card 5.1 - Washington & Cherry, Presidio Heights, 11 Oct 1969, 21:55.
+# Builds the scene from the committed OSM + DEM data and renders the still and
+# the 3x intersection crop on CPU Cycles. The renders are committed back into
+# this public repository: that is the delivery surface for the card.
+
+on:
+  push:
+    paths:
+      - 'cart51/**'
+      - '.github/workflows/cart51.yml'
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: Cycles samples
+        default: '64'
+      radius:
+        description: Scene radius in metres
+        default: '900'
+      tag:
+        description: Output tag
+        default: 'v1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cart51-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  still:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Blender tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2.3-linux-x64.tar.xz
+          key: blender-4.2.3-linux-x64
+
+      - name: Install Blender 4.2.3
+        run: bash cart51/scripts/install_blender.sh 4.2.3
+
+      - name: Build the scene
+        run: |
+          set -o pipefail
+          blender -b --python cart51/scripts/cart_build.py -- \
+            --osm cart51/data/osm_900m.json \
+            --dem cart51/data/dem \
+            --tex cart51/data/tex \
+            --out /tmp/cart51.blend \
+            --radius "${{ inputs.radius || '900' }}" \
+            --samples "${{ inputs.samples || '64' }}" 2>&1 | tee /tmp/build.log
+          grep -E '^STATS' /tmp/build.log || true
+
+      - name: Render still and 3x crop
+        run: |
+          set -o pipefail
+          blender -b /tmp/cart51.blend --python cart51/scripts/render_still.py -- \
+            --out cart51/renders \
+            --tag "${{ inputs.tag || 'v1' }}" \
+            --samples "${{ inputs.samples || '64' }}" 2>&1 | tee /tmp/render.log
+          grep -E 'RENDER_REPORT' /tmp/render.log || true
+          ls -la cart51/renders
+
+      - name: Publish the renders in this repository
+        continue-on-error: true
+        run: |
+          git config user.name "cart51"
+          git config user.email "cart51@users.noreply.github.com"
+          git add -f cart51/renders
+          if git diff --cached --quiet; then
+            echo "no new renders"
+          else
+            git commit -m "cart51: still + 3x crop (run ${{ github.run_id }})"
+            git push
+          fi
+
+      - name: Keep the PNGs as a workflow artifact too
+        uses: actions/upload-artifact@v4
+        with:
+          name: cart51-renders
+          path: cart51/renders
+          if-no-files-found: error
