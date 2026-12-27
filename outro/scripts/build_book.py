@@ -113,7 +113,7 @@ def page_surface(name, side, uvs_tex=True):
             dome = 0.0009 * (1.0 - (2 * v - 1) ** 2)
             wave = 0.00028 * math.sin(v * 8.5 + u * 3.0) + 0.00016 * math.sin(u * 11.0 + 1.7)
             verts.append((x, y, rise + dome + wave))
-            uvs.append((u if side < 0 else 1.0 - u, v) if uvs_tex else (u, v))
+            uvs.append((1.0 - u if side < 0 else u, v) if uvs_tex else (u, v))
     for i in range(nu):
         for j in range(nv):
             a = i * (nv + 1) + j
@@ -242,14 +242,14 @@ def leather_material(name='leather'):
 
     grain_mix = nt.nodes.new('ShaderNodeMixRGB')
     grain_mix.blend_type = 'MULTIPLY'
-    grain_mix.inputs['Fac'].default_value = 0.62
+    grain_mix.inputs['Fac'].default_value = 0.22
     nt.links.new(tone.outputs['Color'], grain_mix.inputs['Color1'])
     nt.links.new(peb_ramp.outputs['Color'], grain_mix.inputs['Color2'])
 
     crack_mix = nt.nodes.new('ShaderNodeMixRGB')
     crack_mix.blend_type = 'MULTIPLY'
     crack_mix.inputs['Fac'].default_value = 1.0
-    crack_mix.inputs['Color2'].default_value = (0.22, 0.20, 0.18, 1)
+    crack_mix.inputs['Color2'].default_value = (0.10, 0.09, 0.08, 1)
     nt.links.new(grain_mix.outputs['Color'], crack_mix.inputs['Color1'])
     nt.links.new(cr_mult.outputs['Value'], crack_mix.inputs['Fac'])
 
@@ -269,8 +269,8 @@ def leather_material(name='leather'):
 
     # relief: grain on top of the crack grooves
     b_crack = nt.nodes.new('ShaderNodeBump')
-    b_crack.inputs['Strength'].default_value = 0.55
-    b_crack.inputs['Distance'].default_value = 0.00035
+    b_crack.inputs['Strength'].default_value = 0.85
+    b_crack.inputs['Distance'].default_value = 0.00040
     nt.links.new(cr_mult.outputs['Value'], b_crack.inputs['Height'])
     b_peb = nt.nodes.new('ShaderNodeBump')
     b_peb.inputs['Strength'].default_value = 0.75
@@ -279,8 +279,8 @@ def leather_material(name='leather'):
     nt.links.new(b_crack.outputs['Normal'], b_peb.inputs['Normal'])
 
     rough = nt.nodes.new('ShaderNodeMapRange')
-    rough.inputs['To Min'].default_value = 0.70
-    rough.inputs['To Max'].default_value = 0.50
+    rough.inputs['To Min'].default_value = 0.74
+    rough.inputs['To Max'].default_value = 0.56
     nt.links.new(peb_ramp.outputs['Color'], rough.inputs['Value'])
     rgloss = nt.nodes.new('ShaderNodeMapRange')
     rgloss.inputs['To Min'].default_value = 0.22
@@ -294,7 +294,7 @@ def leather_material(name='leather'):
     nt.links.new(emix.outputs['Color'], bsdf.inputs['Base Color'])
     nt.links.new(radd.outputs['Value'], bsdf.inputs['Roughness'])
     nt.links.new(b_peb.outputs['Normal'], bsdf.inputs['Normal'])
-    bsdf.inputs['Coat Weight'].default_value = 0.22
+    bsdf.inputs['Coat Weight'].default_value = 0.12
     bsdf.inputs['Coat Roughness'].default_value = 0.30
     bsdf.inputs['Specular IOR Level'].default_value = 0.45
     nt.links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
@@ -315,10 +315,21 @@ def paper_material(name, color_path, bump_path):
     bsdf.inputs['Sheen Roughness'].default_value = 0.55
     bumpimg = img_node(nt, bump_path, non_color=True)
     bump = nt.nodes.new('ShaderNodeBump')
-    bump.inputs['Strength'].default_value = 0.34
-    bump.inputs['Distance'].default_value = 0.0009
+    bump.inputs['Strength'].default_value = 0.55
+    bump.inputs['Distance'].default_value = 0.0011
     nt.links.new(bumpimg.outputs['Color'], bump.inputs['Height'])
-    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    coord = nt.nodes.new('ShaderNodeTexCoord')
+    fib = nt.nodes.new('ShaderNodeTexNoise')
+    fib.inputs['Scale'].default_value = 2400.0
+    fib.inputs['Detail'].default_value = 6.0
+    fib.inputs['Roughness'].default_value = 0.75
+    nt.links.new(coord.outputs['UV'], fib.inputs['Vector'])
+    fbump = nt.nodes.new('ShaderNodeBump')
+    fbump.inputs['Strength'].default_value = 0.30
+    fbump.inputs['Distance'].default_value = 0.00025
+    nt.links.new(fib.outputs['Fac'], fbump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], fbump.inputs['Normal'])
+    nt.links.new(fbump.outputs['Normal'], bsdf.inputs['Normal'])
     nt.links.new(col.outputs['Color'], bsdf.inputs['Base Color'])
     nt.links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
     return mat
@@ -411,6 +422,8 @@ def blood_material():
 
     nt.links.new(col.outputs['Color'], bsdf.inputs['Base Color'])
     nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    bsdf.inputs['Emission Color'].default_value = (0.55, 0.020, 0.018, 1)
+    bsdf.inputs['Emission Strength'].default_value = 0.55
     bsdf.inputs['Roughness'].default_value = 0.10
     bsdf.inputs['Coat Weight'].default_value = 0.95
     bsdf.inputs['Coat Roughness'].default_value = 0.05
@@ -438,8 +451,8 @@ def stain_material():
     nt.links.new(gain.outputs['Value'], mix.inputs['Fac'])
     nt.links.new(trans.outputs['BSDF'], mix.inputs[1])
     nt.links.new(bsdf.outputs['BSDF'], mix.inputs[2])
-    bsdf.inputs['Base Color'].default_value = (0.055, 0.020, 0.018, 1)
-    bsdf.inputs['Roughness'].default_value = 0.38
+    bsdf.inputs['Base Color'].default_value = (0.020, 0.008, 0.007, 1)
+    bsdf.inputs['Roughness'].default_value = 0.30
     nt.links.new(mix.outputs['Shader'], out.inputs['Surface'])
     return mat
 
@@ -509,22 +522,27 @@ def build_spine(mat):
     return ob
 
 
+def page_rise(x):
+    u = abs(x) / PAGE_W
+    return 0.0058 * (1.0 - math.exp(-(u * PAGE_W) / 0.016)) + 0.0018 * u * u
+
+
 def build_stitches(mat):
     """Thread stitches crossing the gutter valley every 25 mm."""
     objs = []
-    z = HINGE_Z + 0.0012
     n = 9
     for k in range(n):
         y = -PAGE_H / 2 + 0.022 + k * (PAGE_H - 0.044) / (n - 1)
         cu = bpy.data.curves.new('stitch%d' % k, 'CURVE')
         cu.dimensions = '3D'
-        cu.bevel_depth = 0.00055
+        cu.bevel_depth = 0.00034
         cu.bevel_resolution = 3
         sp = cu.splines.new('POLY')
-        sp.points.add(3)
-        pts = [(-0.010, y, z + 0.0012), (-0.004, y, z), (0.004, y, z), (0.010, y, z + 0.0012)]
-        for p, c in zip(sp.points, pts):
-            p.co = (c[0], c[1], c[2], 1)
+        xs = [-0.0075, -0.004, -0.0015, 0.0015, 0.004, 0.0075]
+        sp.points.add(len(xs) - 1)
+        for p, x in zip(sp.points, xs):
+            lift = 0.0005 if abs(x) < 0.004 else 0.00075
+            p.co = (x, y, HINGE_Z + page_rise(x) + lift, 1)
         ob = bpy.data.objects.new('stitch%d' % k, cu)
         bpy.context.collection.objects.link(ob)
         ob.data.materials.append(mat)
@@ -579,10 +597,10 @@ def build_book():
     for f in frame:
         f.data.materials.append(leather)
 
-    stain = plane_mesh('title_stain', 0.146, 0.0457,
-                       center=(cov_w / 2, 0.030), z=-(BLOCK_T + COVER_T) - 0.00028)
+    stain = plane_mesh('title_stain', 0.150, 0.062,
+                       center=(cov_w / 2, 0.028), z=-(BLOCK_T + COVER_T) - 0.00028)
     stain.data.materials.append(stain_material())
-    decal = plane_mesh('title_decal', 0.132, 0.0413,
+    decal = plane_mesh('title_decal', 0.142, 0.0444,
                        center=(cov_w / 2, 0.030), z=-(BLOCK_T + COVER_T) - 0.00035)
     decal.data.materials.append(blood)
 
@@ -653,7 +671,7 @@ def build_camera(focus):
 # animation
 # ----------------------------------------------------------------------------
 
-def key_bezier(idblock, path, index, frames_values, easing=True):
+def key_bezier(idblock, path, index, frames_values, easing=True, ease='EASE_IN_OUT'):
     for f, v in frames_values:
         if path == 'location':
             idblock.location[index] = v
@@ -668,7 +686,7 @@ def key_bezier(idblock, path, index, frames_values, easing=True):
                 if fc.data_path.endswith(path) and fc.array_index == index:
                     for kp in fc.keyframe_points:
                         kp.interpolation = 'BEZIER'
-                        kp.easing = 'EASE_IN_OUT'
+                        kp.easing = ease
                         kp.handle_left_type = 'AUTO_CLAMPED'
                         kp.handle_right_type = 'AUTO_CLAMPED'
 
@@ -676,14 +694,15 @@ def key_bezier(idblock, path, index, frames_values, easing=True):
 def animate(hinge, cam, focus, mat_blood):
     # the cover swings shut between 72 and 88, with a soft landing
     key_bezier(hinge, 'rotation_euler', 1,
-               [(1, -OPEN_LIFT), (70, -OPEN_LIFT), (84, -3.06), (88, -math.pi), (149, -math.pi)])
+               [(1, -OPEN_LIFT), (74, -OPEN_LIFT), (86, -math.pi), (149, -math.pi)],
+               ease='EASE_OUT')
 
     cam_keys = [(1, (-0.175, -0.240, 0.215)),
                 (36, (-0.085, -0.400, 0.315)),
-                (72, (0.070, 0.010, 0.196)),
+                (72, (0.070, 0.008, 0.216)),
                 (88, (-0.010, -0.300, 0.270)),
-                (104, (-0.045, -0.350, 0.330)),
-                (149, (-0.079, -0.372, 0.350))]
+                (104, (-0.045, -0.330, 0.310)),
+                (149, (-0.079, -0.352, 0.330))]
     for axis in range(3):
         key_bezier(cam, 'location', axis, [(f, v[axis]) for f, v in cam_keys])
 
@@ -691,8 +710,8 @@ def animate(hinge, cam, focus, mat_blood):
                   (36, (0.000, 0.000, 0.018)),
                   (72, (0.078, 0.024, 0.019)),
                   (88, (-0.050, -0.020, 0.024)),
-                  (104, (-0.079, -0.020, 0.022)),
-                  (149, (-0.079, -0.014, 0.021))]
+                  (104, (-0.079, -0.026, 0.022)),
+                  (149, (-0.079, -0.024, 0.021))]
     for axis in range(3):
         key_bezier(focus, 'location', axis, [(f, v[axis]) for f, v in focus_keys])
 

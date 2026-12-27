@@ -16,8 +16,8 @@ FONTS = os.path.join(ROOT, 'fonts')
 
 LINES = [
     'Maxwikdahl · Moonlightlll · MooseMannequin — CC BY 4.0',
-    'creativecommons.org/licenses/by/4.0',
     '«Cryptic Sorrow» — Kevin MacLeod (incompetech.com) — CC BY 4.0',
+    'creativecommons.org/licenses/by/4.0',
 ]
 CTA = 'تحبوا الفيديو الجاي عن إيه؟'
 
@@ -42,10 +42,10 @@ def draw_text_layer(w, h, frame):
     layer = Image.new('RGBA', (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
 
-    size = max(14, int(h * 0.0225))
+    size = max(13, int(h * 0.0195))
     f = font(size)
     gap = int(size * 1.70)
-    y0 = int(h * 0.555)
+    y0 = int(h * 0.545)
 
     for i, line in enumerate(LINES):
         a = eased((frame - LINE_IN[i]) / FADE)
@@ -60,11 +60,11 @@ def draw_text_layer(w, h, frame):
 
     a = eased((frame - CTA_IN) / (FADE + 4))
     if a > 0:
-        cf = font(int(h * 0.045), arabic=True)
+        cf = font(int(h * 0.046), arabic=True)
         box = d.textbbox((0, 0), CTA, font=cf, direction='rtl', language='ar')
         tw = box[2] - box[0]
         x = (w - tw) // 2 - box[0]
-        y = int(h * 0.705)
+        y = int(h * 0.690)
         d.text((x + 2, y + 3), CTA, font=cf, fill=(0, 0, 0, int(165 * a)),
                direction='rtl', language='ar')
         d.text((x, y), CTA, font=cf, fill=(255, 246, 234, int(225 * a)),

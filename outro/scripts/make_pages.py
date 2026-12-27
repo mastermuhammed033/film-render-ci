@@ -245,8 +245,9 @@ def main():
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
-    left = gutter_shade(build_left_page(), 'left')
-    right = gutter_shade(build_right_page(), 'right')
+    # the fold sits on the right of the left page and the left of the right page
+    left = gutter_shade(build_left_page(), 'right')
+    right = gutter_shade(build_right_page(), 'left')
     left.save(os.path.join(a.out, 'page_left_color.png'))
     right.save(os.path.join(a.out, 'page_right_color.png'))
     bump_from(left).save(os.path.join(a.out, 'page_left_bump.png'))
