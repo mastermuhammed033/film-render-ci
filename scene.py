@@ -24,7 +24,7 @@ SUN_E = float(arg("--sun", "0.06"))
 SUN_EL = float(arg("--sunel", "35"))
 SKYDARK = float(arg("--skydark", "0.11"))
 ASPH = float(arg("--asph", "0.38"))
-LAMP_E = float(arg("--lamp", "130000"))
+LAMP_E = float(arg("--lamp", "97500"))
 LAMP_SZ = float(arg("--lampsize", "34"))
 DBGLIGHT = "--dbglight" in argv
 os.makedirs(OUT, exist_ok=True)
@@ -112,9 +112,9 @@ _skysep = nt.nodes.new("ShaderNodeSeparateXYZ")
 nt.links.new(_skyc.outputs["Window"], _skysep.inputs[0])
 _skyramp = nt.nodes.new("ShaderNodeValToRGB")
 _skyramp.color_ramp.elements[0].position = 0.35
-_skyramp.color_ramp.elements[0].color = (0.048, 0.058, 0.076, 1)   # 1A1D22 lifted for AgX
+_skyramp.color_ramp.elements[0].color = (0.031, 0.038, 0.049, 1)   # 1A1D22 lifted for AgX
 _skyramp.color_ramp.elements[1].position = 0.95
-_skyramp.color_ramp.elements[1].color = (0.095, 0.115, 0.155, 1)   # 2A3038 lifted for AgX
+_skyramp.color_ramp.elements[1].color = (0.062, 0.075, 0.101, 1)   # 232830 lifted for AgX
 nt.links.new(_skysep.outputs["Y"], _skyramp.inputs["Fac"])
 nt.links.new(_skyramp.outputs["Color"], bg_dark.inputs[0])
 bg_dark.inputs[1].default_value = 1.0
@@ -1053,6 +1053,28 @@ haze.data.materials.append(vol)
 # TEST: remove haze
 bpy.data.objects.remove(haze, do_unlink=True)
 
+# ---------------------------------------------------------------- tree line on the horizon
+_tree_mat = bpy.data.materials.new("tree_silhouette")
+_tree_mat.use_nodes = True
+_tb = _tree_mat.node_tree.nodes["Principled BSDF"]
+_tb.inputs["Base Color"].default_value = (0.0009, 0.0012, 0.0016, 1)   # #050608
+_tb.inputs["Roughness"].default_value = 0.95
+_tb.inputs["Specular IOR Level"].default_value = 0.1
+random.seed(11)
+_ntr = 0
+for _i in range(46):
+    _lat = -90.0 + (_i / 45.0) * 180.0 + random.uniform(-2.0, 2.0)
+    _dist = random.uniform(120.0, 180.0)
+    _h = random.uniform(6.0, 10.0)
+    _r = random.uniform(1.6, 2.8)
+    _pp = INTER + AXIS * _dist + SIDE * _lat
+    bpy.ops.mesh.primitive_cone_add(vertices=7, radius1=_r, radius2=0.0, depth=_h,
+                                    location=(_pp.x, _pp.y, _h / 2))
+    _to = bpy.context.object
+    _to.data.materials.append(_tree_mat)
+    _ntr += 1
+print("PROBE trees", _ntr)
+
 # ---------------------------------------------------------------- moon + moonlight
 _moon_dir = None
 try:
@@ -1188,10 +1210,25 @@ _vig.color_ramp.elements[0].color = (0.55, 0.55, 0.55, 1)
 _vig.color_ramp.elements[1].position = 0.70
 _vig.color_ramp.elements[1].color = (1, 1, 1, 1)
 ct.links.new(_bl.outputs[0], _vig.inputs["Fac"])
+_dep = ct.nodes.new("CompositorNodeMapRange")
+print("PROBE rl outs", [o.name for o in _rl.outputs])
+_dz = next((o for o in _rl.outputs if o.name in ("Depth", "Z", "Mist")), _rl.outputs[0])
+print("PROBE depth socket", _dz.name)
+ct.links.new(_dz, _dep.inputs[0])
+_dep.inputs[1].default_value = 40.0
+_dep.inputs[2].default_value = 300.0
+_dep.inputs[3].default_value = 0.0
+_dep.inputs[4].default_value = 0.92
+_fog = ct.nodes.new("CompositorNodeMixRGB")
+_fog.blend_type = "MIX"
+ct.links.new(_dep.outputs[0], _fog.inputs[0])
+ct.links.new(_gl.outputs["Image"], _fog.inputs[1])
+_fog.inputs[2].default_value = (0.028, 0.034, 0.045, 1)   # #1A1D22 lifted for AgX
+print("PROBE distance fog on")
 _vmul = ct.nodes.new("CompositorNodeMixRGB")
 _vmul.blend_type = "MULTIPLY"
 _vmul.inputs["Fac"].default_value = 1.0
-ct.links.new(_gl.outputs["Image"], _vmul.inputs[1])
+ct.links.new(_fog.outputs[0], _vmul.inputs[1])
 ct.links.new(_vig.outputs[0], _vmul.inputs[2])
 _cmp = ct.nodes.new("CompositorNodeComposite")
 ct.links.new(_rl.outputs["Image"], _gl.inputs["Image"])
