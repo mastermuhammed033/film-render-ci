@@ -44,7 +44,7 @@ LAMP_W = 24000.0
 LAMP_RADIUS = 0.45
 LIT_FRACTION = 0.22
 WIN_K_RANGE = (2700, 3500)
-WIN_STRENGTH_RANGE = (1.5, 4.0)
+WIN_STRENGTH_RANGE = (2.2, 4.0)
 EXPOSURE = 0.50
 GLARE_THRESHOLD = 2.0
 GLARE_MIX = -0.62
@@ -266,7 +266,7 @@ def build_materials(tex_dir):
     bsdf.inputs['Metallic'].default_value = 0.7
     mats['pole'] = m
 
-    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 1.6)
+    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 6.0)
 
     m = bpy.data.materials.new('car_body')
     nt, bsdf = _node_tree(m)
@@ -700,8 +700,8 @@ def build_buildings(buildings, dem, mats, index, radius, rng_seed=1969):
             _add_face(bm, [e[0], e[1], ridge[1], ridge[0]], roof_mat, (0, 0, 1))
             _add_face(bm, [e[2], e[3], ridge[0], ridge[1]], roof_mat, (0, 0, 1))
             if shape == 'gabled':
-                _add_face(bm, [e[1], e[2], ridge[1]], wall_mat, (0, 0, 0.5))
-                _add_face(bm, [e[3], e[0], ridge[0]], wall_mat, (0, 0, 0.5))
+                _add_face(bm, [e[1], e[2], ridge[1]], roof_mat, (0, 0, 0.5))
+                _add_face(bm, [e[3], e[0], ridge[0]], roof_mat, (0, 0, 0.5))
             else:
                 _add_face(bm, [e[1], e[2], ridge[1]], roof_mat, (0, 0, 1))
                 _add_face(bm, [e[3], e[0], ridge[0]], roof_mat, (0, 0, 1))
@@ -1149,7 +1149,7 @@ def setup_sun(scn):
     ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.collection.objects.link(ob)
     bounce = bpy.data.lights.new('bounce', type='AREA')
-    bounce.energy = 900.0
+    bounce.energy = 620.0
     bounce.size = 900.0
     bounce.color = (1.0, 0.86, 0.70)
     bo = bpy.data.objects.new('bounce', bounce)
