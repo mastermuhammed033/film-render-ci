@@ -1,0 +1,131 @@
+name: anim
+
+# The full 648-frame shot, split across four runners so no single job runs into
+# GitHub's 6-hour ceiling: 648 x ~76 s is 13.6 h serial, 3.4 h as four shards.
+# Each shard publishes its own tarball to the private repo; a fifth job stitches
+# them into one mp4. Nothing about the film is published here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      total:
+        description: Total frames
+        default: "648"
+      shards:
+        description: Number of shards
+        default: "4"
+      res:
+        description: Resolution
+        default: "1440x810"
+      samples:
+        description: Cycles samples
+        default: "12"
+      fps:
+        description: Output frame rate
+        default: "24"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anim-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OUT_REPO: mastermuhammed033/film-render-out
+  PRIVATE_REPO: mastermuhammed033/film-render-out
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache Blender tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2.3-linux-x64.tar.xz
+          key: blender-4.2.3-linux-x64
+
+      - name: Install Blender
+        run: bash scripts/install_blender.sh 4.2.3 > /tmp/blender-install.log 2>&1 || { tail -40 /tmp/blender-install.log; exit 1; }
+
+      - name: Pull the private inputs
+        env:
+          ASSETS_PAT: ${{ secrets.ASSETS_PAT }}
+        run: |
+          set -euo pipefail
+          curl -sSL --retry 4 --retry-all-errors -H "Authorization: Bearer $ASSETS_PAT" \
+            "https://api.github.com/repos/${PRIVATE_REPO}/tarball/main" -o /tmp/assets.tar.gz
+          mkdir -p /tmp/private && tar xzf /tmp/assets.tar.gz -C /tmp/private --strip-components=1
+          ls /tmp/private/assets | head
+
+      - name: Render this shard
+        run: |
+          set -euo pipefail
+          TOTAL=${{ inputs.total || '648' }}
+          SHARDS=${{ inputs.shards || '4' }}
+          PER=$(( (TOTAL + SHARDS - 1) / SHARDS ))
+          START=$(( ${{ matrix.shard }} * PER + 1 ))
+          END=$(( START + PER - 1 ))
+          if [ "$END" -gt "$TOTAL" ]; then END=$TOTAL; fi
+          echo "shard ${{ matrix.shard }}: frames $START-$END of $TOTAL"
+          blender -b --python scene.py -- \
+            --assets /tmp/private/assets \
+            --out /tmp/out \
+            --res "${{ inputs.res || '1440x810' }}" \
+            --samples "${{ inputs.samples || '12' }}" \
+            --frames "$START-$END" \
+            --anim --frameend "$TOTAL" > /tmp/render.log 2>&1 || { tail -60 /tmp/render.log; exit 1; }
+          grep -E 'PROBE (anim|grain|frametime)' /tmp/render.log | tail -20 || true
+          ls /tmp/out | wc -l
+
+      - name: Publish this shard
+        env:
+          OUT_REPO_TOKEN: ${{ secrets.ASSETS_PAT }}
+        run: |
+          TAG="anim-${GITHUB_RUN_ID}-shard-${{ matrix.shard }}"
+          bash scripts/upload_release.sh /tmp/out "$TAG" "anim shard ${{ matrix.shard }}"
+
+  assemble:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Collect the shards
+        env:
+          OUT_REPO_TOKEN: ${{ secrets.ASSETS_PAT }}
+        run: |
+          set -euo pipefail
+          export GH_TOKEN="$OUT_REPO_TOKEN"
+          mkdir -p /tmp/frames
+          for s in 0 1 2 3; do
+            TAG="anim-${GITHUB_RUN_ID}-shard-$s"
+            gh release download "$TAG" --repo "$OUT_REPO" --pattern '*.tar.gz' --output "/tmp/s$s.tar.gz" --clobber
+            tar xzf "/tmp/s$s.tar.gz" -C /tmp/frames
+          done
+          ls /tmp/frames/out | wc -l
+
+      - name: Stitch the mp4
+        run: |
+          set -euo pipefail
+          ffmpeg -y -framerate "${{ inputs.fps || '24' }}" -i /tmp/frames/out/frame_%04d.png \
+            -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart /tmp/street.mp4
+          ls -lh /tmp/street.mp4
+          mkdir -p /tmp/mp4 && cp /tmp/street.mp4 /tmp/mp4/street.mp4
+
+      - name: Publish the mp4
+        env:
+          OUT_REPO_TOKEN: ${{ secrets.ASSETS_PAT }}
+        run: bash scripts/upload_release.sh /tmp/mp4 "anim-${GITHUB_RUN_ID}-mp4" "street mp4"
+
+      - name: Clean up
+        if: always()
+        run: rm -rf /tmp/frames /tmp/private /tmp/render.log /tmp/assets.tar.gz /tmp/s*.tar.gz

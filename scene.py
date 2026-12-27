@@ -1229,11 +1229,85 @@ ct.links.new(_fog.outputs[0], _vmul.inputs[1])
 ct.links.new(_vig.outputs[0], _vmul.inputs[2])
 _cmp = ct.nodes.new("CompositorNodeComposite")
 ct.links.new(_rl.outputs["Image"], _gl.inputs["Image"])
-ct.links.new(_vmul.outputs[0], _cmp.inputs["Image"])
-print("PROBE vignette on")
+_gtex = bpy.data.textures.new("grain", type="CLOUDS")
+_gtex.noise_scale = 0.012
+_gtex.noise_depth = 0
+_gn = ct.nodes.new("CompositorNodeTexture")
+_gn.texture = _gtex
+_gmap = ct.nodes.new("CompositorNodeMapRange")
+_gmap.inputs[1].default_value = 0.0
+_gmap.inputs[2].default_value = 1.0
+_gmap.inputs[3].default_value = -0.012
+_gmap.inputs[4].default_value = 0.012
+ct.links.new(_gn.outputs["Color"], _gmap.inputs[0])
+_gpad = ct.nodes.new("CompositorNodeMixRGB")
+_gpad.blend_type = "ADD"
+_gpad.inputs["Fac"].default_value = 1.0
+ct.links.new(_vmul.outputs[0], _gpad.inputs[1])
+ct.links.new(_gmap.outputs[0], _gpad.inputs[2])
+ct.links.new(_gpad.outputs[0], _cmp.inputs["Image"])
+print("PROBE vignette on + grain")
+
+# ---------------------------------------------------------------- animation
+ANIM = "--anim" in argv
+FR_END = int(arg("--frameend", "648"))
+if ANIM:
+    scene.frame_start = 1
+    scene.frame_end = FR_END
+    # camera: 3 m push over the shot, eased in and out, frame 1 unchanged
+    cam.rotation_mode = "XYZ"
+    cam.rotation_euler = cam.rotation_quaternion.to_euler()
+    _start = cam.location.copy()
+    cam.keyframe_insert("location", frame=1)
+    cam.keyframe_insert("rotation_euler", frame=1)
+    cam.location = _start + fwd * 3.0
+    cam.keyframe_insert("location", frame=FR_END)
+    cam.keyframe_insert("rotation_euler", frame=FR_END)
+    for _fc in cam.animation_data.action.fcurves:
+        for _kp in _fc.keyframe_points:
+            _kp.interpolation = "BEZIER"
+            _kp.handle_left_type = "AUTO_CLAMPED"
+            _kp.handle_right_type = "AUTO_CLAMPED"
+        if _fc.data_path == "rotation_euler" and _fc.array_index in (0, 1):
+            _nm = _fc.modifiers.new("NOISE")
+            _nm.strength = 0.0052          # ~0.3 deg of handheld drift
+            _nm.scale = 70.0
+            _nm.phase = random.uniform(0, 100)
+    print("PROBE anim push 3m handheld 0.3deg")
+    # lamp: irregular +-4% flicker, a new value every 3-5 frames
+    random.seed(23)
+    _f = 1
+    while _f <= FR_END:
+        ld.energy = LAMP_E * random.uniform(0.96, 1.04)
+        ld.keyframe_insert("energy", frame=_f)
+        _f += random.randint(3, 5)
+    for _fc in ld.animation_data.action.fcurves:
+        for _kp in _fc.keyframe_points:
+            _kp.interpolation = "LINEAR"
+    print("PROBE anim lamp flicker 4pct")
+    # grain: a new offset every frame
+    _off = _gn.inputs["Offset"]
+    random.seed(97)
+    for _fr in range(1, FR_END + 1):
+        _off.default_value = (random.uniform(0, 40), random.uniform(0, 40), 0.0)
+        _off.keyframe_insert("default_value", frame=_fr)
+    print("PROBE grain animated")
 
 import time
-FRAMES = [int(x) for x in arg("--frames", str(FRAME)).split(",") if x.strip()]
+def _parse_frames(spec):
+    out = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-")
+            out.extend(range(int(a), int(b) + 1))
+        else:
+            out.append(int(part))
+    return out
+
+FRAMES = _parse_frames(arg("--frames", str(FRAME)))
 print(f"PROBE res {scene.render.resolution_x}x{scene.render.resolution_y} "
       f"pct {scene.render.resolution_percentage} samples {scene.cycles.samples}")
 for fr in FRAMES:
