@@ -1,8 +1,10 @@
 name: blender
 
-# Headless Blender frame render on GitHub-hosted runners.
-# Inputs are pulled at run time; nothing about the scene lives in this repository.
-# Renderer output is redirected to files. Only timings and counts are printed.
+# Headless render of a frame range on GitHub-hosted runners, in batches.
+# The renderer command comes from the workflow input, so any scene and any flags work.
+# Inputs are pulled at run time with a token; nothing about the scene lives here.
+# Output goes to the private repo film-render-out as a release asset per batch, never
+# as a public artifact. Renderer output is redirected to a file; only timings print.
 
 on:
   workflow_dispatch:
@@ -16,26 +18,27 @@ on:
         required: true
         default: "10"
       chunk_size:
-        description: Frames per matrix job
-        default: "10"
+        description: Frames per batch job
+        default: "100"
       max_jobs:
-        description: Maximum matrix jobs
+        description: Maximum batch jobs
         default: "20"
       scene_url:
-        description: Direct private URL of the .blend (blank = use SCENE_URL secret)
+        description: Private URL of the scene file (blank = SCENE_URL secret)
         default: ""
-      dest:
-        description: Destination label, e.g. private-release/shot01
+      blender_cmd:
+        description: Renderer command template with {start} {end} {out}
         required: true
+        default: "blender -b scene.blend -o {out}/frame_#### -s {start} -e {end} -a"
+      scene_name:
+        description: Filename the scene is saved as in the runner
+        default: "scene.blend"
       blender_version:
         description: Blender release
         default: "4.2.3"
-      output_pattern:
-        description: Blender output pattern inside the runner
-        default: "/tmp/out/frame_####"
-      extra_args:
-        description: Extra arguments passed to blender
-        default: ""
+      batch_prefix:
+        description: Prefix for the output release tags
+        default: "batch"
 
 permissions:
   contents: read
@@ -43,6 +46,9 @@ permissions:
 concurrency:
   group: blender-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  OUT_REPO: mastermuhammed033/film-render-out
 
 jobs:
   plan:
@@ -83,42 +89,32 @@ jobs:
         env:
           PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           SCENE_URL_SECRET: ${{ secrets.SCENE_URL }}
-          SCENE_TOKEN: ${{ secrets.SCENE_TOKEN }}
           REQUESTED_URL: ${{ inputs.scene_url }}
+          SCENE_NAME: ${{ inputs.scene_name }}
         run: |
           set -euo pipefail
           url="${REQUESTED_URL:-$SCENE_URL_SECRET}"
           [ -n "$url" ] || { echo "no scene source configured" >&2; exit 1; }
-          curl -fsSL --retry 3 -H "Authorization: Bearer ${SCENE_TOKEN:-$PRIVATE_REPO_TOKEN}" "$url" -o /tmp/scene.blend
-          echo "scene bytes: $(stat -c%s /tmp/scene.blend)"
+          curl -fsSL --retry 3 -H "Authorization: Bearer $PRIVATE_REPO_TOKEN" "$url" -o "$SCENE_NAME"
+          echo "scene bytes: $(stat -c%s "$SCENE_NAME")"
 
       - name: Render frames ${{ matrix.start }}-${{ matrix.end }}
         env:
-          OUT_PATTERN: ${{ inputs.output_pattern }}
-          EXTRA_ARGS: ${{ inputs.extra_args }}
+          BLENDER_CMD: ${{ inputs.blender_cmd }}
         run: |
-          set -euo pipefail
-          mkdir -p /tmp/out
-          start=$(date +%s.%N)
-          blender -b /tmp/scene.blend -o "$OUT_PATTERN" \
-            -s "${{ matrix.start }}" -e "${{ matrix.end }}" -a $EXTRA_ARGS > /tmp/render.log 2>&1 || {
-              echo "renderer exited non-zero" >&2; tail -c 4000 /tmp/render.log >&2; exit 1; }
-          end=$(date +%s.%N)
-          spf=$(python3 -c "print(f'{($end-$start)/${{ matrix.count }}:.2f}')")
-          echo "TIMING job=${{ matrix.index }} frames=${{ matrix.count }} wall_s=$(python3 -c "print(f'{$end-$start:.2f}')") sec_per_frame=$spf"
-          echo "frames written: $(ls /tmp/out | wc -l)"
+          python3 scripts/render_chunk.py \
+            --cmd "$BLENDER_CMD" \
+            --start "${{ matrix.start }}" \
+            --end "${{ matrix.end }}" \
+            --out /tmp/out
 
-      - name: Hand off frames to private storage
+      - name: Publish batch to private output repo
         env:
-          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+          OUT_REPO_TOKEN: ${{ secrets.OUT_REPO_TOKEN }}
         run: |
-          if [ -n "${RCLONE_CONF_B64:-}" ]; then
-            bash scripts/upload.sh /tmp/out "${{ inputs.dest }}"
-          else
-            echo "no private destination configured; frames stay in the runner and are discarded"
-            echo "frames discarded: $(ls /tmp/out | wc -l)"
-          fi
+          TAG="${{ inputs.batch_prefix }}-${{ github.run_id }}-job-${{ matrix.index }}"
+          bash scripts/upload_release.sh /tmp/out "$TAG" "${{ inputs.batch_prefix }} ${{ matrix.start }}-${{ matrix.end }}"
 
       - name: Clean up
         if: always()
-        run: rm -rf /tmp/out /tmp/scene.blend /tmp/render.log /tmp/blender-install.log
+        run: rm -rf /tmp/out /tmp/*.tar.gz /tmp/render.log /tmp/blender-install.log "${{ inputs.scene_name }}"
