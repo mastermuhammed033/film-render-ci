@@ -28,7 +28,7 @@ SUN_ANGLE_DEG = 7.0
 SUN_ELEV_DEG = 18.0
 SUN_AZIM_DEG = 312.0
 LAMP_K = 2800
-LAMP_W = 9000.0
+LAMP_W = 10000.0
 LAMP_RADIUS = 0.45
 LIT_FRACTION = 0.22
 WIN_K_RANGE = (2700, 3500)
@@ -39,7 +39,7 @@ GLARE_MIX = -0.70
 GLARE_SIZE = 8
 DISPERSION = 0.005
 VIGNETTE = 0.20
-VOLUME_DENSITY = 0.0010
+VOLUME_DENSITY = 0.0005
 INDIRECT_CLAMP = 7.0
 SAMPLES = 24
 RES_X, RES_Y = 1440, 810
@@ -242,7 +242,7 @@ def build_materials(tex_dir):
     bsdf.inputs['Metallic'].default_value = 0.7
     mats['pole'] = m
 
-    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 22.0)
+    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 7.0)
 
     m = bpy.data.materials.new('car_body')
     nt, bsdf = _node_tree(m)
@@ -376,7 +376,10 @@ def build_roads(roads, dem, mats, index):
                   for p in right]
         for i in range(len(pts) - 1):
             try:
-                bm.faces.new((vleft[i], vright[i], vright[i + 1], vleft[i + 1]))
+                f = bm.faces.new((vleft[i], vright[i], vright[i + 1], vleft[i + 1]))
+                f.normal_update()
+                if f.normal.z < 0:
+                    f.normal_flip()
                 count += 1
             except ValueError:
                 pass
@@ -413,7 +416,10 @@ def build_sidewalks(roads, dem, mats, index):
                 vs = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.17))
                       for p, _ in quad]
                 try:
-                    bm.faces.new(vs)
+                    f = bm.faces.new(vs)
+                    f.normal_update()
+                    if f.normal.z < 0:
+                        f.normal_flip()
                     quads += 1
                 except ValueError:
                     pass
@@ -715,7 +721,7 @@ def build_vegetation(data, dem, mats, index, radius):
 
 
 # ---------------------------------------------------------------- street props
-MAX_LIGHTS = 70
+MAX_LIGHTS = 90
 
 
 def _beam(bm, a, b, r, mat, sides=6):
@@ -803,7 +809,7 @@ def build_lamps(roads, dem, mats, index):
             lamp = bpy.data.lights.new('lamp_%d' % idx, type='SPOT')
             lamp.energy = LAMP_W
             lamp.color = blackbody_rgb(LAMP_K)
-            lamp.spot_size = math.radians(120)
+            lamp.spot_size = math.radians(132)
             lamp.spot_blend = 0.70
             lamp.shadow_soft_size = LAMP_RADIUS
             ob = bpy.data.objects.new('lamp_%d' % idx, lamp)
@@ -926,7 +932,10 @@ def build_ring_and_route(roads, dem, mats):
             vr = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.12)) for p in right]
             for i in range(len(seg) - 1):
                 try:
-                    bm.faces.new((vl[i], vr[i], vr[i + 1], vl[i + 1]))
+                    f = bm.faces.new((vl[i], vr[i], vr[i + 1], vl[i + 1]))
+                    f.normal_update()
+                    if f.normal.z < 0:
+                        f.normal_flip()
                 except ValueError:
                     pass
             me = bpy.data.meshes.new('route')
@@ -953,13 +962,29 @@ def setup_world(scn):
     bg.inputs['Color'].default_value = (*lin, 1)
     bg.inputs['Strength'].default_value = WORLD_STRENGTH
     nt.links.new(bg.outputs['Background'], out.inputs['Surface'])
-    if VOLUME_DENSITY > 0:
-        vol = nt.nodes.new('ShaderNodeVolumePrincipled')
-        vol.inputs['Density'].default_value = VOLUME_DENSITY
-        vol.inputs['Color'].default_value = (0.72, 0.80, 1.0, 1)
-        vol.inputs['Anisotropy'].default_value = 0.35
-        nt.links.new(vol.outputs['Volume'], out.inputs['Volume'])
     return world
+
+
+def setup_fog():
+    """Bounded fog box: a world volume would extinguish the sky and the moon."""
+    if VOLUME_DENSITY <= 0:
+        return None
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 170))
+    fog = bpy.context.object
+    fog.name = 'fog'
+    fog.scale = (2400.0, 2400.0, 400.0)
+    mat = bpy.data.materials.new('fog')
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    vol = nt.nodes.new('ShaderNodeVolumePrincipled')
+    vol.inputs['Density'].default_value = VOLUME_DENSITY
+    vol.inputs['Color'].default_value = (0.88, 0.92, 1.0, 1)
+    vol.inputs['Anisotropy'].default_value = 0.35
+    nt.links.new(vol.outputs['Volume'], out.inputs['Volume'])
+    fog.data.materials.append(mat)
+    return fog
 
 
 def setup_sun(scn):
@@ -975,9 +1000,9 @@ def setup_sun(scn):
     ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.collection.objects.link(ob)
     glow = bpy.data.lights.new('skyglow', type='SUN')
-    glow.energy = 0.12
+    glow.energy = 0.46
     glow.angle = math.radians(35)
-    glow.color = (0.74, 0.82, 1.0)
+    glow.color = (0.86, 0.90, 1.0)
     g = bpy.data.objects.new('skyglow', glow)
     g.location = (0, 0, 400)
     bpy.context.collection.objects.link(g)
@@ -1057,9 +1082,9 @@ def setup_compositor(scn):
     cb = nt.nodes.new('CompositorNodeColorBalance')
     cb.location = (-320, 0)
     cb.correction_method = 'OFFSET_POWER_SLOPE'
-    cb.offset = (-0.0035, 0.0, 0.0090)
-    cb.power = (1.0, 1.0, 1.0)
-    cb.slope = (1.045, 1.0, 0.965)
+    cb.offset = (-0.0010, 0.0, 0.0040)
+    cb.power = (0.965, 0.965, 0.972)
+    cb.slope = (1.020, 1.0, 0.990)
     lens = nt.nodes.new('CompositorNodeLensdist')
     lens.location = (-80, 0)
     for sock, val in (('Distort', -0.004), ('Dispersion', DISPERSION)):
@@ -1157,12 +1182,22 @@ def main():
     cars, car_count = build_cars(data['roads'], dem, mats, index)
     build_ring_and_route(data['roads'], dem, mats)
     setup_world(scn)
+    setup_fog()
     setup_sun(scn)
     cam, cam_info = setup_camera(scn, dem)
     setup_color(scn)
     setup_compositor(scn)
     setup_cycles(scn)
 
+    # Pack every image and store absolute paths: a saved .blend with relative
+    # texture paths renders the magenta missing-image placeholder in CI.
+    bpy.context.preferences.filepaths.use_relative_paths = False
+    for img in bpy.data.images:
+        if img.source == 'FILE' and not img.packed_file:
+            try:
+                img.pack()
+            except RuntimeError:
+                pass
     bpy.ops.wm.save_as_mainfile(filepath=out)
     import json as _json
     stats = {'osm_buildings': len(data['buildings']), 'roads': len(data['roads']),
