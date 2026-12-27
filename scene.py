@@ -1230,15 +1230,15 @@ ct.links.new(_vig.outputs[0], _vmul.inputs[2])
 _cmp = ct.nodes.new("CompositorNodeComposite")
 ct.links.new(_rl.outputs["Image"], _gl.inputs["Image"])
 _gtex = bpy.data.textures.new("grain", type="CLOUDS")
-_gtex.noise_scale = 0.012
+_gtex.noise_scale = 0.0012
 _gtex.noise_depth = 0
 _gn = ct.nodes.new("CompositorNodeTexture")
 _gn.texture = _gtex
 _gmap = ct.nodes.new("CompositorNodeMapRange")
 _gmap.inputs[1].default_value = 0.0
 _gmap.inputs[2].default_value = 1.0
-_gmap.inputs[3].default_value = -0.012
-_gmap.inputs[4].default_value = 0.012
+_gmap.inputs[3].default_value = -0.0022
+_gmap.inputs[4].default_value = 0.0022
 ct.links.new(_gn.outputs["Color"], _gmap.inputs[0])
 _gpad = ct.nodes.new("CompositorNodeMixRGB")
 _gpad.blend_type = "ADD"
