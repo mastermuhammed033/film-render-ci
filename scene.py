@@ -24,7 +24,7 @@ SUN_E = float(arg("--sun", "0.06"))
 SUN_EL = float(arg("--sunel", "35"))
 SKYDARK = float(arg("--skydark", "0.11"))
 ASPH = float(arg("--asph", "0.38"))
-LAMP_E = float(arg("--lamp", "70000"))
+LAMP_E = float(arg("--lamp", "45000"))
 LAMP_SZ = float(arg("--lampsize", "34"))
 DBGLIGHT = "--dbglight" in argv
 os.makedirs(OUT, exist_ok=True)
@@ -651,6 +651,21 @@ if cab:
     lo.location = Vector((cab_c.x, cab_c.y, 1.30))
     lo.rotation_euler = (0, 0, 0)
 
+# cool fill from the front so the flank facing away from the lamp still reads
+if cab:
+    fd2 = bpy.data.lights.new("fill", type="AREA")
+    fd2.shape = "RECTANGLE"
+    fd2.size = 2.0
+    fd2.size_y = 1.4
+    fd2.energy = 45.0
+    fd2.color = (0.078, 0.098, 0.140)   # #4a5568 linear
+    fo2 = bpy.data.objects.new("fill", fd2)
+    bpy.context.collection.objects.link(fo2)
+    _fp = Vector((cab_c.x, cab_c.y, 0)) - AXIS * 4.0 + SIDE * 2.5
+    fo2.location = Vector((_fp.x, _fp.y, 1.6))
+    fo2.rotation_mode = "QUATERNION"
+    fo2.rotation_quaternion = (Vector((cab_c.x, cab_c.y, 1.0)) - fo2.location).normalized().to_track_quat("-Z", "Y")
+
 # rim light behind the cab so the silhouette separates from the black
 if cab:
     rd = bpy.data.lights.new("rim", type="AREA")
@@ -684,9 +699,10 @@ fo.rotation_quaternion = (Vector((INTER.x, INTER.y, 0.0)) - fo.location).normali
 LAMP_S = 4.0                      # metres along the street from the cab
 lamp_plan = INTER + SIDE * 5.4 + AXIS * LAMP_S
 POLE_H = 7.6
-pole_mat = principled("polepaint", hexc("43474F"), 0.5)
+pole_mat = principled("polepaint", hexc("2A2A2E"), 0.5)
 _pb = pole_mat.node_tree.nodes["Principled BSDF"]
-_pb.inputs["Metallic"].default_value = 0.0
+_pb.inputs["Metallic"].default_value = 0.8
+_pb.inputs["Roughness"].default_value = 0.5
 _pb.inputs["Specular IOR Level"].default_value = 0.5
 bpy.ops.mesh.primitive_cylinder_add(radius=0.12, depth=POLE_H,
                                     location=(lamp_plan.x, lamp_plan.y, POLE_H / 2))
@@ -1024,17 +1040,22 @@ random.seed(11)
 _ntr = 0
 _lat = -110.0
 while _lat < 110.0:
-    _dist = random.uniform(120.0, 180.0)
-    _h = random.uniform(5.0, 12.0)
-    _r = random.uniform(1.25, 2.0)
+    _dist = random.uniform(118.0, 182.0)
+    if random.random() < 0.12:
+        _h = random.uniform(14.0, 18.0)
+        _r = random.uniform(2.2, 3.4)
+    else:
+        _h = random.uniform(5.0, 12.0)
+        _r = random.uniform(1.25, 2.2)
+    _base = random.uniform(-0.5, 3.0)      # bases at different heights: no straight line
     _pp = INTER + AXIS * _dist + SIDE * _lat
     bpy.ops.mesh.primitive_cone_add(vertices=7, radius1=_r, radius2=0.0, depth=_h,
-                                    location=(_pp.x, _pp.y, _h / 2))
+                                    location=(_pp.x, _pp.y, _base + _h / 2))
     _to = bpy.context.object
     _to.rotation_euler = (0, 0, random.uniform(0, math.tau))
     _to.data.materials.append(_tree_mat)
     _ntr += 1
-    _lat += random.uniform(0.5, 1.8)
+    _lat += random.uniform(0.2, 0.8)
 print("PROBE trees", _ntr)
 
 # ---------------------------------------------------------------- moon + moonlight
@@ -1189,15 +1210,15 @@ print("PROBE rl outs", [o.name for o in _rl.outputs])
 _dz = next((o for o in _rl.outputs if o.name in ("Depth", "Z", "Mist")), _rl.outputs[0])
 print("PROBE depth socket", _dz.name)
 ct.links.new(_dz, _dep.inputs[0])
-_dep.inputs[1].default_value = 80.0
-_dep.inputs[2].default_value = 300.0
+_dep.inputs[1].default_value = 60.0
+_dep.inputs[2].default_value = 220.0
 _dep.inputs[3].default_value = 0.0
-_dep.inputs[4].default_value = 0.92
+_dep.inputs[4].default_value = 0.96
 _fog = ct.nodes.new("CompositorNodeMixRGB")
 _fog.blend_type = "MIX"
 ct.links.new(_dep.outputs[0], _fog.inputs[0])
 ct.links.new(_gl.outputs["Image"], _fog.inputs[1])
-_fog.inputs[2].default_value = (0.0037, 0.0048, 0.0062, 1)   # #0A0C0F
+_fog.inputs[2].default_value = (0.0018, 0.0024, 0.0032, 1)   # #06080A
 print("PROBE distance fog on")
 _vmul = ct.nodes.new("CompositorNodeMixRGB")
 _vmul.blend_type = "MULTIPLY"
