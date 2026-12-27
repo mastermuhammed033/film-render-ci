@@ -21,25 +21,25 @@ MATS = ['asphalt', 'sidewalk', 'terrain', 'wall_a', 'wall_b', 'wall_c',
         'taillight', 'leaf', 'bark', 'grass', 'gold', 'ring_red']
 MI = {name: i for i, name in enumerate(MATS)}
 
-WORLD_HEX = (0x0B / 255.0, 0x12 / 255.0, 0x24 / 255.0)
+WORLD_HEX = (0x10 / 255.0, 0x1A / 255.0, 0x33 / 255.0)
 WORLD_STRENGTH = 0.25
 SUN_STRENGTH = 0.38
 SUN_ANGLE_DEG = 7.0
 SUN_ELEV_DEG = 18.0
 SUN_AZIM_DEG = 312.0
-LAMP_K = 2400
-LAMP_W = 3000.0
+LAMP_K = 2800
+LAMP_W = 9000.0
 LAMP_RADIUS = 0.45
 LIT_FRACTION = 0.22
 WIN_K_RANGE = (2700, 3500)
 WIN_STRENGTH_RANGE = (1.5, 4.0)
-EXPOSURE = 0.30
+EXPOSURE = 0.50
 GLARE_THRESHOLD = 2.0
 GLARE_MIX = -0.70
 GLARE_SIZE = 8
 DISPERSION = 0.005
 VIGNETTE = 0.20
-VOLUME_DENSITY = 0.0015
+VOLUME_DENSITY = 0.0010
 INDIRECT_CLAMP = 7.0
 SAMPLES = 24
 RES_X, RES_Y = 1440, 810
@@ -173,7 +173,7 @@ def build_materials(tex_dir):
     mats = {}
 
     m = bpy.data.materials.new('asphalt')
-    _textured(m, tex_dir, 'asphalt_02', 0.16)
+    _textured(m, tex_dir, 'asphalt_02', 0.16, tint=(1.55, 1.55, 1.60))
     nt = m.node_tree
     bsdf = nt.nodes['Principled BSDF']
     bsdf.inputs['Roughness'].default_value = 0.42
@@ -185,8 +185,8 @@ def build_materials(tex_dir):
     ramp.location = (-300, -150)
     ramp.inputs['From Min'].default_value = 0.35
     ramp.inputs['From Max'].default_value = 0.65
-    ramp.inputs['To Min'].default_value = 0.22
-    ramp.inputs['To Max'].default_value = 0.46
+    ramp.inputs['To Min'].default_value = 0.16
+    ramp.inputs['To Max'].default_value = 0.40
     nt.links.new(noise.outputs['Fac'], ramp.inputs['Value'])
     nt.links.new(ramp.outputs['Result'], bsdf.inputs['Roughness'])
     mats['asphalt'] = m
@@ -284,7 +284,7 @@ def build_materials(tex_dir):
     bsdf.inputs['Roughness'].default_value = 0.95
     mats['grass'] = m
 
-    mats['gold'] = _emission('gold', (1.0, 0.72, 0.28), 0.9)
+    mats['gold'] = _emission('gold', (1.0, 0.72, 0.28), 0.35)
     mats['ring_red'] = _emission('ring_red', (0.85, 0.05, 0.04), 2.6)
     return mats
 
@@ -715,7 +715,7 @@ def build_vegetation(data, dem, mats, index, radius):
 
 
 # ---------------------------------------------------------------- street props
-MAX_LIGHTS = 55
+MAX_LIGHTS = 70
 
 
 def _beam(bm, a, b, r, mat, sides=6):
@@ -803,8 +803,8 @@ def build_lamps(roads, dem, mats, index):
             lamp = bpy.data.lights.new('lamp_%d' % idx, type='SPOT')
             lamp.energy = LAMP_W
             lamp.color = blackbody_rgb(LAMP_K)
-            lamp.spot_size = math.radians(105)
-            lamp.spot_blend = 0.55
+            lamp.spot_size = math.radians(120)
+            lamp.spot_blend = 0.70
             lamp.shadow_soft_size = LAMP_RADIUS
             ob = bpy.data.objects.new('lamp_%d' % idx, lamp)
             ob.location = (fx, fy, top - 0.02)
@@ -921,7 +921,7 @@ def build_ring_and_route(roads, dem, mats):
                if math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1]) < 200]
         if len(seg) > 3:
             bm = bmesh.new()
-            left, right = O.ribbon(seg, 1.3)
+            left, right = O.ribbon(seg, 1.0)
             vl = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.12)) for p in left]
             vr = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.12)) for p in right]
             for i in range(len(seg) - 1):
@@ -974,6 +974,13 @@ def setup_sun(scn):
     ob.location = pos * 500
     ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.collection.objects.link(ob)
+    glow = bpy.data.lights.new('skyglow', type='SUN')
+    glow.energy = 0.12
+    glow.angle = math.radians(35)
+    glow.color = (0.74, 0.82, 1.0)
+    g = bpy.data.objects.new('skyglow', glow)
+    g.location = (0, 0, 400)
+    bpy.context.collection.objects.link(g)
     return ob
 
 
