@@ -85,8 +85,9 @@ jobs:
           ls -la cart51/renders
 
       - name: Publish the renders in this repository
-        continue-on-error: true
         run: |
+          set -euo pipefail
+          git pull --rebase || true
           git config user.name "cart51"
           git config user.email "cart51@users.noreply.github.com"
           git add -f cart51/renders

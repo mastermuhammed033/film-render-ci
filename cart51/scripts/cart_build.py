@@ -271,7 +271,7 @@ def build_materials(tex_dir):
         m['kelvin'] = round(temp, 1)
         m['strength'] = round(strength, 3)
         mats[name] = m
-    mats['ring_glow'] = _emission('ring_glow', (0.85, 0.06, 0.05), 0.16)
+    mats['ring_glow'] = _emission('ring_glow', (0.85, 0.06, 0.05), 0.55)
 
     m = bpy.data.materials.new('pole')
     nt, bsdf = _node_tree(m)
@@ -644,6 +644,8 @@ def build_buildings(buildings, dem, mats, index, radius, rng_seed=1969):
         eave = base + 1.2 + (height - roof_h)
         # uneven occupancy: some houses fully lit, most almost dark
         lit_share = (rng.random() ** 1.6) * LIT_FRACTION
+        if math.hypot(cx - O.RING_XY[0], cy - O.RING_XY[1]) < 95.0:
+            lit_share = max(lit_share, 0.21)
         wall_idx = rng.randrange(len(WALL_PALETTE))
         wall_mat = MI['wall_%d' % wall_idx]
         roof_mat = MI['roof_aerial'] if 'roof_aerial' in mats else (MI['roof_tile'] if rng.random() < 0.18 else MI['roof_tar'])
@@ -1130,9 +1132,9 @@ def build_ring_and_route(roads, dem, mats):
     ring = bpy.context.object
     ring.name = 'ring'
     ring.data.materials.append(mats['ring_red'])
-    bpy.ops.mesh.primitive_torus_add(major_radius=11.0, minor_radius=2.3,
+    bpy.ops.mesh.primitive_torus_add(major_radius=11.0, minor_radius=0.85,
                                      major_segments=64, minor_segments=10,
-                                     location=(O.RING_XY[0], O.RING_XY[1], z + 0.30))
+                                     location=(O.RING_XY[0], O.RING_XY[1], z + 0.10))
     halo = bpy.context.object
     halo.name = 'ring_halo'
     halo.data.materials.append(mats['ring_glow'])
