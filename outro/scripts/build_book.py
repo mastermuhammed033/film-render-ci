@@ -165,7 +165,7 @@ def img_node(nt, path, non_color=False, interp='Linear'):
 
 
 def leather_material(name='leather'):
-    """Dark, cracked, handled calf: grain, stains, and a worn shine on the edges."""
+    """Old calf: a fine pebbled grain, a crack network, stains and worn edges."""
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -173,98 +173,128 @@ def leather_material(name='leather'):
     out = nt.nodes.new('ShaderNodeOutputMaterial')
     bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
     coord = nt.nodes.new('ShaderNodeTexCoord')
-    mapping = nt.nodes.new('ShaderNodeMapping')
-    mapping.inputs['Scale'].default_value = (3.2, 3.2, 3.2)
-    nt.links.new(coord.outputs['Object'], mapping.inputs['Vector'])
+    obj = coord.outputs['Object']
 
-    # the crack map of an old hide drives both the colour and the relief
-    crk = img_node(nt, os.path.join(DATA, 'leather', 'crack_color.jpg'))
-    nt.links.new(mapping.outputs['Vector'], crk.inputs['Vector'])
-    crk_bw = nt.nodes.new('ShaderNodeHueSaturation')
-    crk_bw.inputs['Saturation'].default_value = 0.0
-    nt.links.new(crk.outputs['Color'], crk_bw.inputs['Color'])
-    crk_map = nt.nodes.new('ShaderNodeMapRange')
-    crk_map.inputs['From Min'].default_value = 0.02
-    crk_map.inputs['From Max'].default_value = 0.20
-    crk_map.inputs['To Min'].default_value = 0.52
-    crk_map.inputs['To Max'].default_value = 1.0
-    nt.links.new(crk_bw.outputs['Color'], crk_map.inputs['Value'])
+    # 1. the pebbled grain of the hide
+    pebble = nt.nodes.new('ShaderNodeTexVoronoi')
+    pebble.feature = 'F1'
+    pebble.inputs['Scale'].default_value = 620.0
+    pebble.inputs['Randomness'].default_value = 0.85
+    nt.links.new(obj, pebble.inputs['Vector'])
+    peb_ramp = nt.nodes.new('ShaderNodeValToRGB')
+    peb_ramp.color_ramp.elements[0].position = 0.0
+    peb_ramp.color_ramp.elements[0].color = (0, 0, 0, 1)
+    peb_ramp.color_ramp.elements[1].position = 0.35
+    peb_ramp.color_ramp.elements[1].color = (1, 1, 1, 1)
+    nt.links.new(pebble.outputs['Distance'], peb_ramp.inputs['Fac'])
+
+    # 2. the crack network, a few millimetres apart, darker and deeper
+    crack = nt.nodes.new('ShaderNodeTexVoronoi')
+    crack.feature = 'DISTANCE_TO_EDGE'
+    crack.inputs['Scale'].default_value = 330.0
+    crack.inputs['Randomness'].default_value = 1.0
+    nt.links.new(obj, crack.inputs['Vector'])
+    cr_ramp = nt.nodes.new('ShaderNodeValToRGB')
+    cr_ramp.color_ramp.elements[0].position = 0.0
+    cr_ramp.color_ramp.elements[0].color = (0, 0, 0, 1)
+    cr_ramp.color_ramp.elements[1].position = 0.012
+    cr_ramp.color_ramp.elements[1].color = (1, 1, 1, 1)
+    nt.links.new(crack.outputs['Distance'], cr_ramp.inputs['Fac'])
+    # only part of the surface is crazed
+    cr_mask = nt.nodes.new('ShaderNodeTexNoise')
+    cr_mask.inputs['Scale'].default_value = 9.0
+    cr_mask.inputs['Detail'].default_value = 4.0
+    nt.links.new(obj, cr_mask.inputs['Vector'])
+    cr_mask_r = nt.nodes.new('ShaderNodeValToRGB')
+    cr_mask_r.color_ramp.elements[0].position = 0.40
+    cr_mask_r.color_ramp.elements[0].color = (0, 0, 0, 1)
+    cr_mask_r.color_ramp.elements[1].position = 0.62
+    cr_mask_r.color_ramp.elements[1].color = (1, 1, 1, 1)
+    nt.links.new(cr_mask.outputs['Fac'], cr_mask_r.inputs['Fac'])
+    cr_mult = nt.nodes.new('ShaderNodeMath')
+    cr_mult.operation = 'MULTIPLY'
+    nt.links.new(cr_ramp.outputs['Color'], cr_mult.inputs[0])
+    nt.links.new(cr_mask_r.outputs['Color'], cr_mult.inputs[1])
+
+    # 3. colour: warm brown, lighter on the grain, dark in the cracks and stains
+    hide = img_node(nt, os.path.join(DATA, 'leather', 'crack_color.jpg'))
+    hide_map = nt.nodes.new('ShaderNodeMapping')
+    hide_map.inputs['Scale'].default_value = (1.9, 1.9, 1.9)
+    nt.links.new(obj, hide_map.inputs['Vector'])
+    nt.links.new(hide_map.outputs['Vector'], hide.inputs['Vector'])
+    hide_bw = nt.nodes.new('ShaderNodeHueSaturation')
+    hide_bw.inputs['Saturation'].default_value = 0.15
+    nt.links.new(hide.outputs['Color'], hide_bw.inputs['Color'])
+    st_ramp = nt.nodes.new('ShaderNodeMapRange')
+    st_ramp.inputs['From Min'].default_value = 0.05
+    st_ramp.inputs['From Max'].default_value = 0.30
+    st_ramp.inputs['To Min'].default_value = 0.58
+    st_ramp.inputs['To Max'].default_value = 1.0
+    nt.links.new(hide_bw.outputs['Color'], st_ramp.inputs['Value'])
 
     base = nt.nodes.new('ShaderNodeRGB')
-    base.outputs['Color'].default_value = (0.160, 0.102, 0.060, 1)   # dark oxblood brown
-    tint = nt.nodes.new('ShaderNodeMixRGB')
-    tint.blend_type = 'MULTIPLY'
-    tint.inputs['Fac'].default_value = 1.0
-    nt.links.new(base.outputs['Color'], tint.inputs['Color1'])
-    nt.links.new(crk_map.outputs['Result'], tint.inputs['Color2'])
+    base.outputs['Color'].default_value = (0.225, 0.140, 0.080, 1)
+    tone = nt.nodes.new('ShaderNodeMixRGB')
+    tone.blend_type = 'MULTIPLY'
+    tone.inputs['Fac'].default_value = 1.0
+    nt.links.new(base.outputs['Color'], tone.inputs['Color1'])
+    nt.links.new(st_ramp.outputs['Result'], tone.inputs['Color2'])
 
-    # stains: broad, uneven darkening from old handling
-    stain = nt.nodes.new('ShaderNodeTexNoise')
-    stain.inputs['Scale'].default_value = 2.2
-    stain.inputs['Detail'].default_value = 9.0
-    stain.inputs['Roughness'].default_value = 0.68
-    nt.links.new(coord.outputs['Object'], stain.inputs['Vector'])
-    sramp = nt.nodes.new('ShaderNodeValToRGB')
-    sramp.color_ramp.elements[0].position = 0.34
-    sramp.color_ramp.elements[0].color = (0.52, 0.50, 0.48, 1)
-    sramp.color_ramp.elements[1].position = 0.70
-    sramp.color_ramp.elements[1].color = (1, 1, 1, 1)
-    nt.links.new(stain.outputs['Fac'], sramp.inputs['Fac'])
-    smix = nt.nodes.new('ShaderNodeMixRGB')
-    smix.blend_type = 'MULTIPLY'
-    smix.inputs['Fac'].default_value = 0.85
-    nt.links.new(tint.outputs['Color'], smix.inputs['Color1'])
-    nt.links.new(sramp.outputs['Color'], smix.inputs['Color2'])
+    grain_mix = nt.nodes.new('ShaderNodeMixRGB')
+    grain_mix.blend_type = 'MULTIPLY'
+    grain_mix.inputs['Fac'].default_value = 0.62
+    nt.links.new(tone.outputs['Color'], grain_mix.inputs['Color1'])
+    nt.links.new(peb_ramp.outputs['Color'], grain_mix.inputs['Color2'])
 
-    # edges: rubbed lighter and glossier where the book has been handled
+    crack_mix = nt.nodes.new('ShaderNodeMixRGB')
+    crack_mix.blend_type = 'MULTIPLY'
+    crack_mix.inputs['Fac'].default_value = 1.0
+    crack_mix.inputs['Color2'].default_value = (0.22, 0.20, 0.18, 1)
+    nt.links.new(grain_mix.outputs['Color'], crack_mix.inputs['Color1'])
+    nt.links.new(cr_mult.outputs['Value'], crack_mix.inputs['Fac'])
+
+    # 4. edges rubbed lighter and glossier
     geo = nt.nodes.new('ShaderNodeNewGeometry')
     edge = nt.nodes.new('ShaderNodeValToRGB')
     edge.color_ramp.elements[0].position = 0.50
     edge.color_ramp.elements[0].color = (0, 0, 0, 1)
-    edge.color_ramp.elements[1].position = 0.58
+    edge.color_ramp.elements[1].position = 0.57
     edge.color_ramp.elements[1].color = (1, 1, 1, 1)
     nt.links.new(geo.outputs['Pointiness'], edge.inputs['Fac'])
     emix = nt.nodes.new('ShaderNodeMixRGB')
     emix.blend_type = 'MIX'
-    emix.inputs['Fac'].default_value = 0.30
-    emix.inputs['Color2'].default_value = (0.20, 0.135, 0.085, 1)
-    nt.links.new(smix.outputs['Color'], emix.inputs['Color1'])
+    emix.inputs['Color2'].default_value = (0.34, 0.23, 0.14, 1)
+    nt.links.new(crack_mix.outputs['Color'], emix.inputs['Color1'])
     nt.links.new(edge.outputs['Color'], emix.inputs['Fac'])
 
-    nrm = img_node(nt, os.path.join(DATA, 'leather', 'crack_normal.jpg'), non_color=True)
-    nt.links.new(mapping.outputs['Vector'], nrm.inputs['Vector'])
-    nmap = nt.nodes.new('ShaderNodeNormalMap')
-    nmap.inputs['Strength'].default_value = 2.2
-    nt.links.new(nrm.outputs['Color'], nmap.inputs['Color'])
-    fine = nt.nodes.new('ShaderNodeTexNoise')
-    fine.inputs['Scale'].default_value = 520.0
-    fine.inputs['Detail'].default_value = 6.0
-    nt.links.new(mapping.outputs['Vector'], fine.inputs['Vector'])
-    bump = nt.nodes.new('ShaderNodeBump')
-    bump.inputs['Strength'].default_value = 0.55
-    bump.inputs['Distance'].default_value = 0.0005
-    nt.links.new(fine.outputs['Fac'], bump.inputs['Height'])
-    nt.links.new(nmap.outputs['Normal'], bump.inputs['Normal'])
+    # relief: grain on top of the crack grooves
+    b_crack = nt.nodes.new('ShaderNodeBump')
+    b_crack.inputs['Strength'].default_value = 0.55
+    b_crack.inputs['Distance'].default_value = 0.00035
+    nt.links.new(cr_mult.outputs['Value'], b_crack.inputs['Height'])
+    b_peb = nt.nodes.new('ShaderNodeBump')
+    b_peb.inputs['Strength'].default_value = 0.75
+    b_peb.inputs['Distance'].default_value = 0.00034
+    nt.links.new(peb_ramp.outputs['Color'], b_peb.inputs['Height'])
+    nt.links.new(b_crack.outputs['Normal'], b_peb.inputs['Normal'])
 
-    rough = img_node(nt, os.path.join(DATA, 'leather', 'crack_rough.jpg'), non_color=True)
-    nt.links.new(mapping.outputs['Vector'], rough.inputs['Vector'])
-    rmap = nt.nodes.new('ShaderNodeMapRange')
-    rmap.inputs['To Min'].default_value = 0.46
-    rmap.inputs['To Max'].default_value = 0.78
-    nt.links.new(rough.outputs['Color'], rmap.inputs['Value'])
+    rough = nt.nodes.new('ShaderNodeMapRange')
+    rough.inputs['To Min'].default_value = 0.70
+    rough.inputs['To Max'].default_value = 0.50
+    nt.links.new(peb_ramp.outputs['Color'], rough.inputs['Value'])
     rgloss = nt.nodes.new('ShaderNodeMapRange')
-    rgloss.inputs['To Min'].default_value = 0.20
+    rgloss.inputs['To Min'].default_value = 0.22
     rgloss.inputs['To Max'].default_value = 0.0
     nt.links.new(edge.outputs['Color'], rgloss.inputs['Value'])
     radd = nt.nodes.new('ShaderNodeMath')
     radd.operation = 'SUBTRACT'
-    nt.links.new(rmap.outputs['Result'], radd.inputs[0])
+    nt.links.new(rough.outputs['Result'], radd.inputs[0])
     nt.links.new(rgloss.outputs['Result'], radd.inputs[1])
 
     nt.links.new(emix.outputs['Color'], bsdf.inputs['Base Color'])
     nt.links.new(radd.outputs['Value'], bsdf.inputs['Roughness'])
-    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
-    bsdf.inputs['Coat Weight'].default_value = 0.30
+    nt.links.new(b_peb.outputs['Normal'], bsdf.inputs['Normal'])
+    bsdf.inputs['Coat Weight'].default_value = 0.22
     bsdf.inputs['Coat Roughness'].default_value = 0.30
     bsdf.inputs['Specular IOR Level'].default_value = 0.45
     nt.links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
@@ -311,8 +341,8 @@ def edge_material():
     wave.inputs['Detail'].default_value = 3.0
     nt.links.new(coord.outputs['Object'], wave.inputs['Vector'])
     ramp = nt.nodes.new('ShaderNodeValToRGB')
-    ramp.color_ramp.elements[0].color = (0.26, 0.22, 0.16, 1)
-    ramp.color_ramp.elements[1].color = (0.66, 0.59, 0.46, 1)
+    ramp.color_ramp.elements[0].color = (0.16, 0.13, 0.09, 1)
+    ramp.color_ramp.elements[1].color = (0.46, 0.40, 0.30, 1)
     nt.links.new(wave.outputs['Fac'], ramp.inputs['Fac'])
     bump = nt.nodes.new('ShaderNodeBump')
     bump.inputs['Strength'].default_value = 0.5
@@ -408,7 +438,7 @@ def stain_material():
     nt.links.new(gain.outputs['Value'], mix.inputs['Fac'])
     nt.links.new(trans.outputs['BSDF'], mix.inputs[1])
     nt.links.new(bsdf.outputs['BSDF'], mix.inputs[2])
-    bsdf.inputs['Base Color'].default_value = (0.115, 0.045, 0.038, 1)
+    bsdf.inputs['Base Color'].default_value = (0.055, 0.020, 0.018, 1)
     bsdf.inputs['Roughness'].default_value = 0.38
     nt.links.new(mix.outputs['Shader'], out.inputs['Surface'])
     return mat
@@ -722,7 +752,7 @@ def render_settings(scn, res_x, res_y, samples):
         scn.view_settings.look = 'AgX - Medium High Contrast'
     except TypeError:
         pass
-    scn.view_settings.exposure = -0.55
+    scn.view_settings.exposure = -0.30
 
     scn.use_nodes = True
     nt = scn.node_tree
