@@ -107,7 +107,12 @@ def main():
         mix = next(n for n in nt.nodes if n.type == 'MIX_RGB')
         for link in list(comp.inputs['Image'].links):
             nt.links.remove(link)
-        nt.links.new(mix.outputs[0], comp.inputs['Image'])
+        defocus = next((n for n in nt.nodes if n.type == 'DEFOCUS'), None)
+        if defocus is not None:
+            nt.links.new(mix.outputs[0], defocus.inputs['Image'])
+            nt.links.new(defocus.outputs['Image'], comp.inputs['Image'])
+        else:
+            nt.links.new(mix.outputs[0], comp.inputs['Image'])
     mem = peak_mem_mb()
 
     # 3x crop of the intersection: same camera, 3x resolution, border window

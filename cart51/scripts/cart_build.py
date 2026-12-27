@@ -15,8 +15,20 @@ from mathutils import Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cart_osm as O                                        # noqa: E402
 
-MATS = ['asphalt', 'sidewalk', 'terrain', 'wall_a', 'wall_b', 'wall_c',
-        'wall_d', 'roof_tar', 'roof_tile', 'glass_dark', 'lit_1', 'lit_2',
+
+# Eight wall finishes: (texture asset, sRGB tint, texture repeat scale)
+WALL_PALETTE = [
+    ('wood_planks_dirt', (0.92, 0.88, 0.80), 0.34),
+    ('wood_planks_dirt', (0.72, 0.86, 0.78), 0.34),
+    ('wood_planks_dirt', (0.86, 0.58, 0.46), 0.34),
+    ('white_stucco', (0.90, 0.88, 0.84), 0.26),
+    ('grey_plaster', (0.80, 0.80, 0.78), 0.26),
+    ('grey_plaster', (0.74, 0.82, 0.88), 0.26),
+    ('brick_4', (0.94, 0.86, 0.78), 0.30),
+    ('brick_4', (0.84, 0.78, 0.62), 0.30),
+]
+
+MATS = ['asphalt', 'sidewalk', 'terrain'] + ['wall_%d' % i for i in range(8)] + ['roof_tar', 'roof_tile', 'glass_dark', 'lit_1', 'lit_2',
         'lit_3', 'lit_4', 'pole', 'glow', 'car_body', 'car_glass', 'chrome',
         'taillight', 'leaf', 'bark', 'grass', 'gold', 'ring_red']
 MI = {name: i for i, name in enumerate(MATS)}
@@ -201,14 +213,13 @@ def build_materials(tex_dir):
     bsdf.inputs['Roughness'].default_value = 0.92
     mats['terrain'] = m
 
-    for key, asset, tint, scale in [
-            ('wall_a', 'brick_4', (1.0, 0.97, 0.95), 0.30),
-            ('wall_b', 'white_stucco', (1.0, 1.0, 1.0), 0.22),
-            ('wall_c', 'grey_plaster', (0.98, 1.0, 1.02), 0.26),
-            ('wall_d', 'wood_planks_dirt', (1.0, 0.98, 0.94), 0.35)]:
-        m = bpy.data.materials.new(key)
-        _textured(m, tex_dir, asset, scale, tint=tint)
-        mats[key] = m
+    for i, (asset, tint, scale) in enumerate(WALL_PALETTE):
+        m = bpy.data.materials.new('wall_%d' % i)
+        _textured(m, tex_dir, asset, scale, tint=tint, normal_strength=1.6)
+        nt = m.node_tree
+        bsdf = [n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'][0]
+        bsdf.inputs['Specular IOR Level'].default_value = 0.25
+        mats['wall_%d' % i] = m
 
     m = bpy.data.materials.new('roof_tar')
     _textured(m, tex_dir, 'asphalt_02', 0.55, tint=(1.05, 1.05, 1.10),
@@ -536,7 +547,8 @@ def build_buildings(buildings, dem, mats, index, radius, rng_seed=1969):
         if b['roof_shape'] == 'flat':
             roof_h = 0.0
         eave = base + 1.2 + (height - roof_h)
-        wall_mat = MI[rng.choice(['wall_a', 'wall_b', 'wall_c', 'wall_d'])]
+        wall_idx = rng.randrange(len(WALL_PALETTE))
+        wall_mat = MI['wall_%d' % wall_idx]
         roof_mat = MI['roof_tile'] if rng.random() < 0.18 else MI['roof_tar']
         n = len(pts)
         for i in range(n):
@@ -572,18 +584,40 @@ def build_buildings(buildings, dem, mats, index, radius, rng_seed=1969):
                     wcy = p0[1] + ey * t
                     half = win_w * 0.5
                     off = 0.055
+                    z0, z1 = zc - win_h * 0.5, zc + win_h * 0.5
+                    deep = off - 0.13
                     c0 = (wcx - ux * half + nx * off, wcy - uy * half + ny * off)
                     c1 = (wcx + ux * half + nx * off, wcy + uy * half + ny * off)
-                    z0, z1 = zc - win_h * 0.5, zc + win_h * 0.5
+                    g0 = (wcx - ux * half + nx * deep, wcy - uy * half + ny * deep)
+                    g1 = (wcx + ux * half + nx * deep, wcy + uy * half + ny * deep)
                     if rng.random() < LIT_FRACTION:
                         mat = MI['lit_%d' % (1 + rng.randrange(4))]
                         lit += 1
                     else:
                         mat = MI['glass_dark']
                         dark += 1
-                    _add_face(bm, [(c0[0], c0[1], z0), (c1[0], c1[1], z0),
-                                   (c1[0], c1[1], z1), (c0[0], c0[1], z1)],
+                    _add_face(bm, [(g0[0], g0[1], z0), (g1[0], g1[1], z0),
+                                   (g1[0], g1[1], z1), (g0[0], g0[1], z1)],
                               mat, (nx, ny, 0))
+                    _add_face(bm, [(c0[0], c0[1], z0), (c0[0], c0[1], z1),
+                                   (g0[0], g0[1], z1), (g0[0], g0[1], z0)],
+                              wall_mat, (ux, uy, 0))
+                    _add_face(bm, [(c1[0], c1[1], z0), (g1[0], g1[1], z0),
+                                   (g1[0], g1[1], z1), (c1[0], c1[1], z1)],
+                              wall_mat, (-ux, -uy, 0))
+                    _add_face(bm, [(c0[0], c0[1], z1), (c1[0], c1[1], z1),
+                                   (g1[0], g1[1], z1), (g0[0], g0[1], z1)],
+                              wall_mat, (0, 0, -1))
+                    _add_face(bm, [(c0[0], c0[1], z0), (g0[0], g0[1], z0),
+                                   (g1[0], g1[1], z0), (c1[0], c1[1], z0)],
+                              wall_mat, (0, 0, 1))
+                    sx0 = (wcx - ux * (half + 0.09) + nx * (off + 0.06),
+                           wcy - uy * (half + 0.09) + ny * (off + 0.06))
+                    sx1 = (wcx + ux * (half + 0.09) + nx * (off + 0.06),
+                           wcy + uy * (half + 0.09) + ny * (off + 0.06))
+                    _add_face(bm, [(c0[0], c0[1], z0 - 0.07), (c1[0], c1[1], z0 - 0.07),
+                                   (sx1[0], sx1[1], z0 - 0.02), (sx0[0], sx0[1], z0 - 0.02)],
+                              wall_mat, (0, 0, 1))
         box = _obb(pts)
         ux, uy = box['u']
         vx, vy = box['v']
@@ -1054,7 +1088,7 @@ def setup_sun(scn):
     ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.collection.objects.link(ob)
     glow = bpy.data.lights.new('skyglow', type='SUN')
-    glow.energy = 0.50
+    glow.energy = 0.62
     glow.angle = math.radians(35)
     glow.color = (0.86, 0.90, 1.0)
     g = bpy.data.objects.new('skyglow', glow)
@@ -1162,15 +1196,22 @@ def setup_compositor(scn):
     mix.location = (160, 0)
     mix.blend_type = 'MULTIPLY'
     mix.inputs[0].default_value = VIGNETTE
+    defocus = nt.nodes.new('CompositorNodeDefocus')
+    defocus.location = (400, -240)
+    defocus.use_zbuffer = True
+    defocus.f_stop = 0.6
+    defocus.max_blur = 6
+    defocus.threshold = 6.0
     comp = nt.nodes.new('CompositorNodeComposite')
-    comp.location = (400, 0)
+    comp.location = (620, 0)
     nt.links.new(rl.outputs['Image'], glare.inputs['Image'])
     nt.links.new(glare.outputs['Image'], cb.inputs['Image'])
     nt.links.new(cb.outputs['Image'], lens.inputs['Image'])
     nt.links.new(mask.outputs['Mask'], blur.inputs['Image'])
     nt.links.new(lens.outputs['Image'], mix.inputs[1])
     nt.links.new(blur.outputs['Image'], mix.inputs[2])
-    nt.links.new(mix.outputs[0], comp.inputs['Image'])
+    nt.links.new(mix.outputs[0], defocus.inputs['Image'])
+    nt.links.new(defocus.outputs['Image'], comp.inputs['Image'])
 
 
 def setup_cycles(scn):
