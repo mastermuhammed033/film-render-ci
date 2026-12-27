@@ -197,7 +197,7 @@ def build_materials(tex_dir):
 
     m = bpy.data.materials.new('terrain')
     nt, bsdf = _node_tree(m)
-    bsdf.inputs['Base Color'].default_value = (0.035, 0.033, 0.030, 1)
+    bsdf.inputs['Base Color'].default_value = (0.050, 0.048, 0.045, 1)
     bsdf.inputs['Roughness'].default_value = 0.92
     mats['terrain'] = m
 
@@ -211,7 +211,7 @@ def build_materials(tex_dir):
         mats[key] = m
 
     m = bpy.data.materials.new('roof_tar')
-    _textured(m, tex_dir, 'asphalt_02', 0.55, tint=(0.80, 0.80, 0.84),
+    _textured(m, tex_dir, 'asphalt_02', 0.55, tint=(1.05, 1.05, 1.10),
               normal_strength=0.6)
     mats['roof_tar'] = m
 
@@ -242,7 +242,7 @@ def build_materials(tex_dir):
     bsdf.inputs['Metallic'].default_value = 0.7
     mats['pole'] = m
 
-    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 4.0)
+    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 2.5)
 
     m = bpy.data.materials.new('car_body')
     nt, bsdf = _node_tree(m)
@@ -721,7 +721,7 @@ def build_vegetation(data, dem, mats, index, radius):
 
 
 # ---------------------------------------------------------------- street props
-MAX_LIGHTS = 90
+MAX_LIGHTS = 115
 
 
 def _beam(bm, a, b, r, mat, sides=6):
@@ -1000,7 +1000,7 @@ def setup_sun(scn):
     ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.collection.objects.link(ob)
     glow = bpy.data.lights.new('skyglow', type='SUN')
-    glow.energy = 0.34
+    glow.energy = 0.44
     glow.angle = math.radians(35)
     glow.color = (0.86, 0.90, 1.0)
     g = bpy.data.objects.new('skyglow', glow)
