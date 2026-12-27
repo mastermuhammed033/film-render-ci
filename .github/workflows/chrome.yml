@@ -93,7 +93,7 @@ jobs:
           RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
         run: |
           if [ -n "${RCLONE_CONF_B64:-}" ]; then
-            ./scripts/upload.sh /tmp/out "${{ inputs.dest }}"
+            bash scripts/upload.sh /tmp/out "${{ inputs.dest }}"
           else
             echo "no private destination configured; frames stay in the runner and are discarded"
           fi
