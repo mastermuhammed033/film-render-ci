@@ -1,0 +1,114 @@
+name: selftest
+
+# Proof run: Blender's built-in default-cube scene, split across 10 matrix jobs.
+# No private inputs, no secrets. Measures wall clock per frame on a 4-core runner.
+
+on:
+  workflow_dispatch:
+    inputs:
+      frames:
+        description: Total frames
+        default: "100"
+      chunk_size:
+        description: Frames per job
+        default: "10"
+      samples:
+        description: Cycles samples
+        default: "16"
+      resolution:
+        description: Resolution WxH
+        default: "640x360"
+      blender_version:
+        description: Blender release
+        default: "4.2.3"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: split
+        run: python3 scripts/split_range.py --start 1 --end "${{ inputs.frames }}" --chunk "${{ inputs.chunk_size }}"
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache Blender tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-${{ inputs.blender_version }}-linux-x64.tar.xz
+          key: blender-${{ inputs.blender_version }}-linux-x64
+
+      - name: Install Blender
+        run: bash scripts/install_blender.sh "${{ inputs.blender_version }}" > /tmp/blender-install.log 2>&1
+
+      - name: Render frames ${{ matrix.start }}-${{ matrix.end }}
+        env:
+          SAMPLES: ${{ inputs.samples }}
+          RESOLUTION: ${{ inputs.resolution }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/out
+          start=$(date +%s.%N)
+          blender -b -P scripts/selftest_scene.py \
+            -o /tmp/out/cube_#### -s "${{ matrix.start }}" -e "${{ matrix.end }}" -a > /tmp/render.log 2>&1 || {
+              echo "renderer exited non-zero" >&2; tail -c 4000 /tmp/render.log >&2; exit 1; }
+          end=$(date +%s.%N)
+          spf=$(python3 -c "print(f'{($end-$start)/${{ matrix.count }}:.2f}')")
+          wall=$(python3 -c "print(f'{$end-$start:.2f}')")
+          echo "TIMING job=${{ matrix.index }} frames=${{ matrix.count }} wall_s=$wall sec_per_frame=$spf"
+          echo "frames written: $(ls /tmp/out | wc -l)"
+          printf 'job=%s\nframes=%s\nwall_s=%s\nsec_per_frame=%s\n' "${{ matrix.index }}" "${{ matrix.count }}" "$wall" "$spf" > "/tmp/timing-${{ matrix.index }}.txt"
+          echo "| job ${{ matrix.index }} | ${{ matrix.count }} | $wall | $spf |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload timing
+        uses: actions/upload-artifact@v4
+        with:
+          name: timing-${{ matrix.index }}
+          path: /tmp/timing-${{ matrix.index }}.txt
+          retention-days: 7
+
+  measure:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: timing-*
+          merge-multiple: true
+          path: /tmp/timing
+      - name: Summarise
+        run: |
+          python3 - <<'PY'
+          import glob, statistics
+          rows = []
+          for f in sorted(glob.glob('/tmp/timing/*.txt')):
+              rows.append(dict(l.split('=', 1) for l in open(f).read().split() if '=' in l))
+          spf = [float(r['sec_per_frame']) for r in rows]
+          wall = [float(r['wall_s']) for r in rows]
+          frames = sum(int(r['frames']) for r in rows)
+          print(f"jobs={len(rows)} frames={frames}")
+          print(f"sec_per_frame mean={statistics.mean(spf):.2f} median={statistics.median(spf):.2f} min={min(spf):.2f} max={max(spf):.2f}")
+          print(f"job_wall_s mean={statistics.mean(wall):.2f} max={max(wall):.2f}")
+          print(f"runner_minutes_total={sum(wall)/60:.1f} wall_clock_seconds={max(wall):.1f}")
+          import os
+          p = os.environ.get("GITHUB_STEP_SUMMARY")
+          if p:
+              with open(p, "a") as fh:
+                  fh.write(f"\n**jobs={len(rows)} frames={frames}**  \n")
+                  fh.write(f"sec_per_frame mean={statistics.mean(spf):.2f} median={statistics.median(spf):.2f} min={min(spf):.2f} max={max(spf):.2f}  \n")
+                  fh.write(f"job_wall_s mean={statistics.mean(wall):.2f} max={max(wall):.2f}  \n")
+                  fh.write(f"runner_minutes_total={sum(wall)/60:.1f} wall_clock_seconds={max(wall):.1f}  \n")
+          PY
