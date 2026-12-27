@@ -23,6 +23,7 @@ encodes H.264 CRF 16 and commits the result under `outro/renders/`.
 ## Assets
 
 - `data/leather/*` — ambientCG Leather035D colour, Leather014 normal/roughness (CC0)
+- `data/leather4k/*` — ambientCG Leather014 colour, normal (GL), roughness and displacement, 2K (CC0)
 - `data/wood/*` — ambientCG wood planks (CC0)
 - `data/zodiac/sketch.jpg` — SFPD composite drawing, the same asset the film uses
 - `fonts/Amiri-*.ttf` — OFL

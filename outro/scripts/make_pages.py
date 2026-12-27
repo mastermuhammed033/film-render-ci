@@ -230,9 +230,14 @@ def build_title():
     col = heart[None, None, :] * (1 - core[:, :, None]) + thick[None, None, :] * core[:, :, None]
     rgb = np.clip(col * (0.55 + 0.45 * a[:, :, None]), 0, 1)
 
-    stain = mask.filter(ImageFilter.GaussianBlur(46))
-    sa = np.array(stain, dtype=np.float32) / 255.0
-    Image.fromarray((np.clip(sa * 1.0, 0, 1) * 255).astype(np.uint8)).save(
+    # a broad, edge-free darkening where the name sits: no visible patch
+    sw, sh = 1024, 512
+    yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
+    dx = (xx / sw - 0.5) / 0.46
+    dy = (yy / sh - 0.5) / 0.62
+    r = np.sqrt(dx * dx + dy * dy)
+    sa = np.clip(np.exp(-2.4 * r * r) * 1.05 - 0.03, 0, 1)
+    Image.fromarray((sa * 255).astype(np.uint8)).save(
         os.path.join(DATA, 'title_stain.png'))
     to_img(rgb).save(os.path.join(DATA, 'title_color.png'))
     Image.fromarray((a * 255).astype(np.uint8)).save(os.path.join(DATA, 'title_alpha.png'))

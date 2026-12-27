@@ -164,6 +164,25 @@ def img_node(nt, path, non_color=False, interp='Linear'):
     return tex
 
 
+def leather4k():
+    """A photographed cracked hide dropped in from the outside, if present."""
+    d = os.path.join(DATA, 'leather4k')
+    files = {}
+    for key, names in (('color', ('color', 'diffuse', 'albedo', 'basecolor')),
+                       ('normal', ('normal', 'nor_gl', 'nrm')),
+                       ('rough', ('roughness', 'rough')),
+                       ('disp', ('disp', 'displacement', 'height'))):
+        for n in names:
+            for ext in ('.jpg', '.png', '.jpeg'):
+                p = os.path.join(d, (key if os.path.exists(os.path.join(d, key + ext)) else n) + ext)
+                if os.path.exists(p):
+                    files[key] = p
+                    break
+            if key in files:
+                break
+    return files if 'color' in files else None
+
+
 def leather_material(name='leather'):
     """Old calf: a fine pebbled grain, a crack network, stains and worn edges."""
     mat = bpy.data.materials.new(name)
@@ -174,6 +193,78 @@ def leather_material(name='leather'):
     bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
     coord = nt.nodes.new('ShaderNodeTexCoord')
     obj = coord.outputs['Object']
+
+    shot = leather4k()
+    if shot:
+        # a real hide: 25 cm of texture across, so the cracks read at book scale
+        mp = nt.nodes.new('ShaderNodeMapping')
+        mp.inputs['Scale'].default_value = (6.0, 6.0, 6.0)
+        nt.links.new(obj, mp.inputs['Vector'])
+        col = img_node(nt, shot['color'])
+        nt.links.new(mp.outputs['Vector'], col.inputs['Vector'])
+        hue = nt.nodes.new('ShaderNodeHueSaturation')
+        hue.inputs['Saturation'].default_value = 0.55
+        hue.inputs['Value'].default_value = 0.62
+        nt.links.new(col.outputs['Color'], hue.inputs['Color'])
+        tone = nt.nodes.new('ShaderNodeMixRGB')
+        tone.blend_type = 'MULTIPLY'
+        tone.inputs['Fac'].default_value = 0.85
+        tone.inputs['Color2'].default_value = (0.80, 0.78, 0.58, 1)
+        nt.links.new(hue.outputs['Color'], tone.inputs['Color1'])
+        if 'normal' in shot:
+            nm = img_node(nt, shot['normal'], non_color=True)
+            nt.links.new(mp.outputs['Vector'], nm.inputs['Vector'])
+            nmap = nt.nodes.new('ShaderNodeNormalMap')
+            nmap.inputs['Strength'].default_value = 0.85
+            nt.links.new(nm.outputs['Color'], nmap.inputs['Color'])
+            nt.links.new(nmap.outputs['Normal'], bsdf.inputs['Normal'])
+            if 'disp' in shot:
+                dsp = img_node(nt, shot['disp'], non_color=True)
+                nt.links.new(mp.outputs['Vector'], dsp.inputs['Vector'])
+                dbump = nt.nodes.new('ShaderNodeBump')
+                dbump.inputs['Strength'].default_value = 0.35
+                dbump.inputs['Distance'].default_value = 0.0007
+                nt.links.new(dsp.outputs['Color'], dbump.inputs['Height'])
+                nt.links.new(nmap.outputs['Normal'], dbump.inputs['Normal'])
+                nt.links.new(dbump.outputs['Normal'], bsdf.inputs['Normal'])
+        if 'rough' in shot:
+            rgh = img_node(nt, shot['rough'], non_color=True)
+            nt.links.new(mp.outputs['Vector'], rgh.inputs['Vector'])
+            rmap = nt.nodes.new('ShaderNodeMapRange')
+            rmap.inputs['To Min'].default_value = 0.62
+            rmap.inputs['To Max'].default_value = 0.86
+            nt.links.new(rgh.outputs['Color'], rmap.inputs['Value'])
+            nt.links.new(rmap.outputs['Result'], bsdf.inputs['Roughness'])
+        else:
+            bsdf.inputs['Roughness'].default_value = 0.58
+        sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+        nt.links.new(obj, sep.inputs['Vector'])
+        dy = nt.nodes.new('ShaderNodeMath')
+        dy.operation = 'SUBTRACT'
+        dy.inputs[1].default_value = 0.026
+        nt.links.new(sep.outputs['Y'], dy.inputs[0])
+        ady = nt.nodes.new('ShaderNodeMath')
+        ady.operation = 'ABSOLUTE'
+        nt.links.new(dy.outputs['Value'], ady.inputs[0])
+        fall = nt.nodes.new('ShaderNodeMapRange')
+        fall.interpolation_type = 'SMOOTHSTEP'
+        fall.inputs['From Min'].default_value = 0.010
+        fall.inputs['From Max'].default_value = 0.125
+        fall.inputs['To Min'].default_value = 0.0
+        fall.inputs['To Max'].default_value = 0.60
+        nt.links.new(ady.outputs['Value'], fall.inputs['Value'])
+        dark = nt.nodes.new('ShaderNodeMixRGB')
+        dark.blend_type = 'MULTIPLY'
+        dark.inputs['Color2'].default_value = (0.26, 0.22, 0.18, 1)
+        nt.links.new(tone.outputs['Color'], dark.inputs['Color1'])
+        nt.links.new(fall.outputs['Result'], dark.inputs['Fac'])
+        nt.links.new(dark.outputs['Color'], bsdf.inputs['Base Color'])
+        bsdf.inputs['Coat Weight'].default_value = 0.12
+        bsdf.inputs['Coat Roughness'].default_value = 0.32
+        bsdf.inputs['Specular IOR Level'].default_value = 0.42
+        nt.links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+        print('LEATHER4K %s' % shot['color'])
+        return mat
 
     # 1. the pebbled grain of the hide
     pebble = nt.nodes.new('ShaderNodeTexVoronoi')
@@ -422,8 +513,8 @@ def blood_material():
 
     nt.links.new(col.outputs['Color'], bsdf.inputs['Base Color'])
     nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
-    bsdf.inputs['Emission Color'].default_value = (0.55, 0.020, 0.018, 1)
-    bsdf.inputs['Emission Strength'].default_value = 0.30
+    bsdf.inputs['Emission Color'].default_value = (0.62, 0.026, 0.020, 1)
+    bsdf.inputs['Emission Strength'].default_value = 0.42
     bsdf.inputs['Roughness'].default_value = 0.10
     bsdf.inputs['Coat Weight'].default_value = 0.95
     bsdf.inputs['Coat Roughness'].default_value = 0.05
@@ -597,14 +688,12 @@ def build_book():
     for f in frame:
         f.data.materials.append(leather)
 
-    stain = plane_mesh('title_stain', 0.150, 0.062,
-                       center=(cov_w / 2, 0.028), z=-(BLOCK_T + COVER_T) - 0.00028)
-    stain.data.materials.append(stain_material())
+    stain = None
     decal = plane_mesh('title_decal', 0.142, 0.0444,
                        center=(cov_w / 2, 0.030), z=-(BLOCK_T + COVER_T) - 0.00035)
     decal.data.materials.append(blood)
 
-    for ob in [front, blk_r, page_r, decal, stain] + frame:
+    for ob in [front, blk_r, page_r, decal] + frame:
         ob.parent = hinge
 
     build_spine(leather)
@@ -699,7 +788,7 @@ def animate(hinge, cam, focus, mat_blood):
 
     cam_keys = [(1, (-0.175, -0.240, 0.215)),
                 (36, (-0.085, -0.400, 0.315)),
-                (72, (0.070, 0.008, 0.216)),
+                (72, (0.068, 0.006, 0.238)),
                 (88, (-0.010, -0.300, 0.270)),
                 (104, (-0.045, -0.330, 0.310)),
                 (149, (-0.079, -0.352, 0.330))]
@@ -727,7 +816,7 @@ def animate(hinge, cam, focus, mat_blood):
             continue
         nt = mat.node_tree
         gain = nt.nodes['bleed']
-        for f, v in [(1, 0.0), (90, 0.0), (104, 1.35), (149, 1.35)]:
+        for f, v in [(1, 0.0), (90, 0.0), (104, 0.95), (149, 0.95)]:
             gain.inputs[1].default_value = v
             gain.inputs[1].keyframe_insert('default_value', frame=f)
         for fc in nt.animation_data.action.fcurves:
