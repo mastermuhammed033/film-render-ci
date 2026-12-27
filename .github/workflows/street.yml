@@ -3,8 +3,8 @@ name: street
 # One frame of the Washington & Cherry night scene, built by scene.py in Blender/Cycles.
 # The public repo carries only code: the .py, this workflow, the scripts.
 # The scene inputs (GLBs, HDRs, textures, OSM roads) live in the private repo and are
-# cloned at run time with a token, so nothing about the film is published here.
-# The rendered frame goes to the private repo as a release asset, never as an artifact.
+# pulled at run time with a token, so nothing about the film is published here.
+# Rendered frames go to the private repo as release assets, never as artifacts here.
 
 on:
   workflow_dispatch:
@@ -14,10 +14,10 @@ on:
         default: "1440x810"
       samples:
         description: Cycles samples
-        default: "64"
-      frame:
-        description: Frame number
-        default: "1"
+        default: "12"
+      frames:
+        description: Frame number, or a comma list
+        default: "1,2"
       assets_dir:
         description: Path of the assets inside the private repo
         default: "assets"
@@ -41,7 +41,7 @@ env:
 jobs:
   frame:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
 
@@ -52,14 +52,19 @@ jobs:
           key: blender-${{ inputs.blender_version }}-linux-x64
 
       - name: Install Blender
-        run: bash scripts/install_blender.sh "${{ inputs.blender_version }}" > /tmp/blender-install.log 2>&1
+        run: bash scripts/install_blender.sh "${{ inputs.blender_version }}" > /tmp/blender-install.log 2>&1 || { tail -40 /tmp/blender-install.log; exit 1; }
 
-      - name: Clone private inputs
+      - name: Pull the private inputs
         env:
-          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-        run: bash scripts/fetch_private.sh repo "${{ inputs.private_repo }}" /tmp/private
+          ASSETS_PAT: ${{ secrets.ASSETS_PAT }}
+        run: |
+          set -euo pipefail
+          curl -sSL --retry 4 --retry-all-errors -H "Authorization: Bearer $ASSETS_PAT" \
+            "https://api.github.com/repos/${{ inputs.private_repo }}/tarball/main" -o /tmp/assets.tar.gz
+          mkdir -p /tmp/private && tar xzf /tmp/assets.tar.gz -C /tmp/private --strip-components=1
+          ls /tmp/private/${{ inputs.assets_dir }} | head
 
-      - name: Build and render one frame
+      - name: Build and render
         run: |
           set -euo pipefail
           blender -b --python scene.py -- \
@@ -67,17 +72,17 @@ jobs:
             --out /tmp/out \
             --res "${{ inputs.res }}" \
             --samples "${{ inputs.samples }}" \
-            --frame "${{ inputs.frame }}" > /tmp/render.log 2>&1 || { tail -40 /tmp/render.log; exit 1; }
+            --frames "${{ inputs.frames }}" > /tmp/render.log 2>&1 || { tail -60 /tmp/render.log; exit 1; }
           grep -E 'PROBE|Saved' /tmp/render.log || true
           ls -la /tmp/out
 
-      - name: Publish frame to private output repo
+      - name: Publish to the private output repo
         env:
-          OUT_REPO_TOKEN: ${{ secrets.OUT_REPO_TOKEN }}
+          OUT_REPO_TOKEN: ${{ secrets.ASSETS_PAT }}
         run: |
           TAG="street-${{ github.run_id }}"
-          bash scripts/upload_release.sh /tmp/out "$TAG" "street frame ${{ inputs.frame }}"
+          bash scripts/upload_release.sh /tmp/out "$TAG" "street frames ${{ inputs.frames }}"
 
       - name: Clean up
         if: always()
-        run: rm -rf /tmp/out /tmp/private /tmp/render.log /tmp/blender-install.log
+        run: rm -rf /tmp/out /tmp/private /tmp/render.log /tmp/blender-install.log /tmp/assets.tar.gz

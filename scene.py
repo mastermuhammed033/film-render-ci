@@ -362,39 +362,42 @@ print("PROBE glbs", list(glbs.keys()))
 order = ["rowhouse_stoop", "rowhouse_bay", "house_v2_victorian", "rowhouse_corner",
          "house_v2_edwardian", "rowhouse_garage", "house_v2_brick", "rowhouse_bay",
          "house_v2_gable", "rowhouse_stoop", "rowhouse_bay", "house_v2_victorian",
-         "rowhouse_corner", "house_v2_edwardian", "rowhouse_stoop", "rowhouse_bay"][:8]
+         "rowhouse_corner", "house_v2_edwardian", "rowhouse_stoop", "rowhouse_bay"]
+order_n = order[:6]
+order_s = order[6:12]
 
-s_cursor = -26.0
-placed = 0
 house_roots = []
-for i, key in enumerate(order):
-    if key not in glbs:
-        continue
-    root = import_glb(f"row_{i}_{key}", glbs[key])
-    # orient: the width (smaller extent) must run along the street
-    # models are authored with width on local X, depth on local Y:
-    # spin local X onto the street axis, then ROW_FLIP picks the face.
-    root.rotation_euler = (0, 0, math.atan2(AXIS.y, AXIS.x) + ROW_FLIP)
-    bpy.context.view_layer.update()
-    w = extent(root, AXIS)
-    if w > 1e-3:
-        f = (9.0 * random.uniform(0.88, 1.12)) / w
-        root.scale = [c * f for c in root.scale]
+
+def build_row(keys, facade, flip, start, label):
+    cur = start
+    n = 0
+    for i, key in enumerate(keys):
+        if key not in glbs:
+            continue
+        root = import_glb(f"row_{label}_{i}_{key}", glbs[key])
+        root.rotation_euler = (0, 0, math.atan2(AXIS.y, AXIS.x) + flip)
         bpy.context.view_layer.update()
-    w = extent(root, AXIS)
-    dep = extent(root, SIDE)
-    root.location = INTER + AXIS * (s_cursor + w / 2) + SIDE * (HOUSE_FACADE - dep / 2)
-    bpy.context.view_layer.update()
-    root.scale = (root.scale[0], root.scale[1], root.scale[2] * random.uniform(0.88, 1.10))
-    bpy.context.view_layer.update()
-    ground(root)
-    if i == 0:
-        b = world_bounds(root)
-        print(f"PROBE house0 w={w:.1f} depth={dep:.1f} h={b[5]-b[4]:.1f} loc=({root.location.x:.1f},{root.location.y:.1f})")
-    house_roots.append(root)
-    s_cursor += w + 0.35
-    placed += 1
-print("PROBE houses placed", placed, "cursor", round(s_cursor, 1))
+        w = extent(root, AXIS)
+        if w > 1e-3:
+            f = (9.0 * random.uniform(0.88, 1.12)) / w
+            root.scale = [c * f for c in root.scale]
+            bpy.context.view_layer.update()
+        w = extent(root, AXIS)
+        dep = extent(root, SIDE)
+        root.location = INTER + AXIS * (cur + w / 2) + SIDE * (facade + (dep / 2 if facade > 0 else -dep / 2))
+        bpy.context.view_layer.update()
+        root.scale = (root.scale[0], root.scale[1], root.scale[2] * random.uniform(0.88, 1.10))
+        bpy.context.view_layer.update()
+        ground(root)
+        house_roots.append(root)
+        cur += w + 0.35
+        n += 1
+    return n, cur
+
+n1, c1 = build_row(order_n, HOUSE_FACADE, ROW_FLIP, -26.0, "n")
+print("PROBE houses placed", n1, "cursor", round(c1, 1))
+n2, c2 = build_row(order_s, -HOUSE_FACADE, ROW_FLIP + math.pi, -34.0, "s")
+print("PROBE south houses", n2, "cursor", round(c2, 1))
 if house_roots:
     near = min(house_roots, key=lambda r: (r.location - INTER).length)
     nmesh = 0
@@ -577,8 +580,8 @@ light.rotation_quaternion = aim.to_track_quat("-Z", "Y")
 
 bulb_mat = principled("bulb", (1.0, 0.7, 0.4), 0.4)
 bb = bulb_mat.node_tree.nodes["Principled BSDF"]
-bb.inputs["Emission Color"].default_value = (1.0, 0.639, 0.278, 1)
-bb.inputs["Emission Strength"].default_value = 4.5
+bb.inputs["Emission Color"].default_value = (1.0, 0.620, 0.240, 1)
+bb.inputs["Emission Strength"].default_value = 2.2
 # the lamp's own spill, so the pole and arm read against the black
 pd = bpy.data.lights.new("spill", type="POINT")
 pd.energy = 140.0
@@ -861,12 +864,12 @@ scene.camera = cam
 cam_data.dof.use_dof = True
 cam_data.dof.aperture_fstop = 5.6
 
-LAT = 2.0
+LAT = 8.2
 cam_plan = Vector((cab_c.x, cab_c.y, 0)) - AXIS * D_CAM + SIDE * LAT
-look_plan = INTER + AXIS * 20.0 + SIDE * 1.4
+look_plan = INTER + AXIS * 20.0 + SIDE * -5.6
 look = Vector((look_plan.x, look_plan.y, 0.0))
 cam.location = Vector((cam_plan.x, cam_plan.y, 1.50))
-look.z = roof + 1.15
+look.z = roof + 2.30
 fwd = (look - Vector(cam.location)).normalized()
 cam.rotation_mode = "QUATERNION"
 cam.rotation_quaternion = fwd.to_track_quat("-Z", "Y")
