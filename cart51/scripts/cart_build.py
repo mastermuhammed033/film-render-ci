@@ -1198,10 +1198,10 @@ def setup_compositor(scn):
     mix.inputs[0].default_value = VIGNETTE
     defocus = nt.nodes.new('CompositorNodeDefocus')
     defocus.location = (400, -240)
-    defocus.use_zbuffer = True
-    defocus.f_stop = 0.6
-    defocus.max_blur = 6
-    defocus.threshold = 6.0
+    for attr, val in (('use_zbuffer', True), ('f_stop', 0.6), ('blur_max', 6.0),
+                      ('threshold', 6.0), ('use_gamma_correction', False)):
+        if hasattr(defocus, attr):
+            setattr(defocus, attr, val)
     comp = nt.nodes.new('CompositorNodeComposite')
     comp.location = (620, 0)
     nt.links.new(rl.outputs['Image'], glare.inputs['Image'])
