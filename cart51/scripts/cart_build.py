@@ -926,6 +926,134 @@ def build_parks(data, dem, mats, index):
     return obj, count
 
 
+def build_aerial_fill(data, dem, mats, index, tex_dir, near=160.0, step=3.0, min_area=340.0):
+    """Buildings the OSM extract is missing, read off the aerial inside `near` m.
+
+    Only large, compact pale patches are taken: they are flat roofs, not parking
+    lots or streets. Roads and existing footprints are excluded.
+    """
+    sample = _aerial_sampler(tex_dir) if tex_dir else None
+    if sample is None:
+        return None, []
+    rxf, ryf = O.RING_XY
+    n = int(2 * near / step)
+    x0, y0 = rxf - near, ryf - near
+    pale = [[False] * n for _ in range(n)]
+    taken = set()
+    for b in data['buildings']:
+        bx = [q[0] for q in b['pts']]
+        by = [q[1] for q in b['pts']]
+        for gx in _frange(min(bx) - 2.0, max(bx) + 2.0, step):
+            for gy in _frange(min(by) - 2.0, max(by) + 2.0, step):
+                taken.add((int((gx - x0) // step), int((gy - y0) // step)))
+    for i in range(n):
+        for j in range(n):
+            px = x0 + (i + 0.5) * step
+            py = y0 + (j + 0.5) * step
+            if (i, j) in taken:
+                continue
+            if index.clearance((px, py)) < 7.0:
+                continue
+            if _paved(sample(px, py)):
+                pale[i][j] = True
+    seen = [[False] * n for _ in range(n)]
+    added = []
+    for i in range(n):
+        for j in range(n):
+            if not pale[i][j] or seen[i][j]:
+                continue
+            stack = [(i, j)]
+            seen[i][j] = True
+            cells = []
+            while stack:
+                ci, cj = stack.pop()
+                cells.append((ci, cj))
+                for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    ni, nj = ci + di, cj + dj
+                    if 0 <= ni < n and 0 <= nj < n and pale[ni][nj] and not seen[ni][nj]:
+                        seen[ni][nj] = True
+                        stack.append((ni, nj))
+            area = len(cells) * step * step
+            ii = [c[0] for c in cells]
+            jj = [c[1] for c in cells]
+            w = (max(ii) - min(ii) + 1) * step
+            d = (max(jj) - min(jj) + 1) * step
+            fillr = len(cells) / float((max(ii) - min(ii) + 1) * (max(jj) - min(jj) + 1))
+            ccx = x0 + (min(ii) + max(ii) + 1) * 0.5 * step
+            ccy = y0 + (min(jj) + max(jj) + 1) * 0.5 * step
+            if area >= 150:
+                print('AERIAL_CAND area=%.0f w=%.0f d=%.0f fill=%.2f at (%.0f,%.0f)' % (
+                    area, w, d, fillr, ccx, ccy))
+            if area < min_area or fillr < 0.50:
+                continue
+            if w <= 60.0 and d <= 60.0:
+                if math.hypot(ccx - rxf, ccy - ryf) < 34.0 + 0.5 * max(w, d):
+                    continue
+                added.append({'x': round(ccx, 1), 'y': round(ccy, 1),
+                              'w': round(w, 1), 'd': round(d, 1), 'area': round(area)})
+                continue
+            # big merged patch: tile it so each box is one building, not a block
+            tile = 45.0
+            i0, i1 = min(ii), max(ii)
+            j0, j1 = min(jj), max(jj)
+            for ti in range(i0, i1 + 1, int(tile / step)):
+                for tj in range(j0, j1 + 1, int(tile / step)):
+                    cnt = 0
+                    tot = 0
+                    for ci in range(ti, min(ti + int(tile / step), i1 + 1)):
+                        for cj in range(tj, min(tj + int(tile / step), j1 + 1)):
+                            tot += 1
+                            if pale[ci][cj]:
+                                cnt += 1
+                    if tot == 0 or cnt / float(tot) < 0.74 or cnt * step * step < 320:
+                        continue
+                    pis = [ci for ci in range(ti, min(ti + int(tile / step), i1 + 1))
+                           for cj in range(tj, min(tj + int(tile / step), j1 + 1)) if pale[ci][cj]]
+                    pjs = [cj for ci in range(ti, min(ti + int(tile / step), i1 + 1))
+                           for cj in range(tj, min(tj + int(tile / step), j1 + 1)) if pale[ci][cj]]
+                    bx = x0 + (min(pis) + max(pis) + 1) * 0.5 * step
+                    by = y0 + (min(pjs) + max(pjs) + 1) * 0.5 * step
+                    bw = (max(pis) - min(pis) + 1) * step - 1.0
+                    bd = (max(pjs) - min(pjs) + 1) * step - 1.0
+                    if math.hypot(bx - rxf, by - ryf) < 34.0 + 0.5 * max(bw, bd):
+                        continue
+                    added.append({'x': round(bx, 1), 'y': round(by, 1),
+                                  'w': round(bw, 1), 'd': round(bd, 1),
+                                  'area': int(cnt * step * step)})
+    if not added:
+        return None, []
+    rng = random.Random(3311)
+    bm = bmesh.new()
+    for a in added:
+        h = rng.choice((8.5, 9.5, 11.0))
+        a['height'] = h
+        hx, hy = a['w'] * 0.5 - 0.4, a['d'] * 0.5 - 0.4
+        cx, cy = a['x'], a['y']
+        corners = [(cx - hx, cy - hy), (cx + hx, cy - hy), (cx + hx, cy + hy), (cx - hx, cy + hy)]
+        base = min(dem.sample(x, y) for x, y in corners) - 1.4
+        top = base + 1.4 + h
+        wall_idx = rng.randrange(len(WALL_PALETTE))
+        wall_mat = MI['wall_%d' % wall_idx]
+        for k in range(4):
+            p0, p1 = corners[k], corners[(k + 1) % 4]
+            ex, ey = p1[0] - p0[0], p1[1] - p0[1]
+            L = math.hypot(ex, ey) or 1.0
+            nx, ny = ey / L, -ex / L
+            _add_face(bm, [(p0[0], p0[1], base), (p1[0], p1[1], base),
+                           (p1[0], p1[1], top), (p0[0], p0[1], top)], wall_mat, (nx, ny, 0))
+        _add_face(bm, [(corners[0][0], corners[0][1], top), (corners[1][0], corners[1][1], top),
+                       (corners[2][0], corners[2][1], top), (corners[3][0], corners[3][1], top)],
+                  MI['roof_aerial'], (0, 0, 1))
+        a['roof'] = 'flat'
+    me = bpy.data.meshes.new('aerial_fill')
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new('aerial_fill', me)
+    bpy.context.collection.objects.link(obj)
+    apply_mats(obj, mats)
+    return obj, added
+
+
 def build_vegetation(data, dem, mats, index, radius, tex_dir=None):
     bm = bmesh.new()
     rng = random.Random(5150)
@@ -1513,6 +1641,9 @@ def main():
     walk_obj, walk_quads = build_sidewalks(data['roads'], dem, mats, index)
     park_obj, park_count = build_parks(data, dem, mats, index)
     city, bstats = build_buildings(data['buildings'], dem, mats, index, radius)
+    fill_obj, fill_list = build_aerial_fill(data, dem, mats, index, tex_dir)
+    for a in fill_list:
+        print('AERIAL_FILL %s' % a)
     veg, tree_count = build_vegetation(data, dem, mats, index, radius, tex_dir=tex_dir)
     lamps, lamp_count, light_count = build_lamps(data['roads'], dem, mats, index)
     cars, car_count = build_cars(data['roads'], dem, mats, index)
