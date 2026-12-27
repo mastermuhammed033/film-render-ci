@@ -77,7 +77,7 @@ jobs:
           key: blender-${{ inputs.blender_version }}-linux-x64
 
       - name: Install Blender
-        run: ./scripts/install_blender.sh "${{ inputs.blender_version }}" > /tmp/blender-install.log 2>&1
+        run: bash scripts/install_blender.sh "${{ inputs.blender_version }}" > /tmp/blender-install.log 2>&1
 
       - name: Fetch scene
         env:
@@ -113,7 +113,7 @@ jobs:
           RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
         run: |
           if [ -n "${RCLONE_CONF_B64:-}" ]; then
-            ./scripts/upload.sh /tmp/out "${{ inputs.dest }}"
+            bash scripts/upload.sh /tmp/out "${{ inputs.dest }}"
           else
             echo "no private destination configured; frames stay in the runner and are discarded"
             echo "frames discarded: $(ls /tmp/out | wc -l)"
