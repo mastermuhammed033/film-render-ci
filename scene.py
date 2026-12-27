@@ -536,7 +536,7 @@ def add_env_reflection(m, strength=0.25):
     l.new(em.outputs[0], mixs.inputs[2])
     l.new(mixs.outputs[0], out.inputs["Surface"])
 
-TAXI = hexc("A8860F")
+TAXI = hexc("957614")
 if cab:
     seen = set()
     for ob in cab.children_recursive:
