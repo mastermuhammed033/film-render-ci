@@ -40,7 +40,7 @@ SUN_ANGLE_DEG = 7.0
 SUN_ELEV_DEG = 18.0
 SUN_AZIM_DEG = 312.0
 LAMP_K = 2800
-LAMP_W = 14000.0
+LAMP_W = 24000.0
 LAMP_RADIUS = 0.45
 LIT_FRACTION = 0.22
 WIN_K_RANGE = (2700, 3500)
@@ -865,7 +865,7 @@ def build_vegetation(data, dem, mats, index, radius):
 
 
 # ---------------------------------------------------------------- street props
-MAX_LIGHTS = 115
+MAX_LIGHTS = 95
 
 
 def _beam(bm, a, b, r, mat, sides=6):
@@ -911,15 +911,16 @@ def _box(bm, cx, cy, cz, sx, sy, sz, mat):
 
 
 def build_lamps(roads, dem, mats, index):
-    """Pole on the kerb, arm out over the carriageway, lamp under the shade."""
+    """Sparse 1969 street lighting: major streets only, irregular, uneven."""
     bm = bmesh.new()
+    rng = random.Random(1969)
     cands = []
     for road in roads:
-        if road['cls'] not in O.SIDEWALK_CLASSES:
+        if road['cls'] not in ('primary', 'secondary', 'tertiary', 'residential'):
             continue
-        pts = O.densify(road['pts'], 30.0)
+        pts = O.densify(road['pts'], 58.0)
         for i, p in enumerate(pts):
-            if math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1]) > 420:
+            if math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1]) > 430:
                 continue
             side = 1.0 if (i % 2 == 0) else -1.0
             if i + 1 < len(pts):
@@ -928,8 +929,9 @@ def build_lamps(roads, dem, mats, index):
                 dx, dy = p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]
             L = math.hypot(dx, dy) or 1.0
             nx, ny = -dy / L, dx / L
-            off = road['width'] * 0.5 + 0.9
-            px, py = p[0] + nx * off * side, p[1] + ny * off * side
+            off = road['width'] * 0.5 + 0.9 + rng.uniform(-0.5, 1.5)
+            px = p[0] + nx * off * side + rng.uniform(-1.5, 1.5)
+            py = p[1] + ny * off * side + rng.uniform(-1.5, 1.5)
             if index.clearance((px, py)) < 0.5:
                 continue
             if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) < 13:
@@ -937,25 +939,28 @@ def build_lamps(roads, dem, mats, index):
             cands.append((px, py, -nx * side, -ny * side))
     kept = []
     for c in cands:
-        if all(math.hypot(c[0] - k[0], c[1] - k[1]) > 24 for k in kept):
+        if all(math.hypot(c[0] - k[0], c[1] - k[1]) > 38 for k in kept):
             kept.append(c)
     kept.sort(key=lambda c: math.hypot(c[0] - O.RING_XY[0], c[1] - O.RING_XY[1]))
     lights = 0
     for idx, (px, py, dx, dy) in enumerate(kept):
         z = dem.sample(px, py)
-        top = z + 6.3
-        _cyl(bm, px, py, z, 0.105, 6.3, MI['pole'], 6)
-        fx, fy = px + dx * 1.55, py + dy * 1.55
+        pole_h = rng.uniform(5.6, 7.3)
+        top = z + pole_h
+        _cyl(bm, px, py, z, 0.105, pole_h, MI['pole'], 6)
+        fx, fy = px + dx * rng.uniform(1.1, 1.8), py + dy * rng.uniform(1.1, 1.8)
         _beam(bm, (px, py, top - 0.05), (fx, fy, top + 0.12), 0.045, MI['pole'])
-        _box(bm, fx, fy, top + 0.06, 0.62, 0.30, 0.13, MI['glow'])
-        _box(bm, fx, fy, top + 0.17, 0.70, 0.34, 0.10, MI['pole'])
-        if idx < MAX_LIGHTS:
+        _box(bm, fx, fy, top + 0.06, 0.58, 0.28, 0.12, MI['glow'])
+        _box(bm, fx, fy, top + 0.16, 0.66, 0.32, 0.09, MI['pole'])
+        dead = rng.random() < 0.14
+        if idx < MAX_LIGHTS and not dead:
+            kelvin = rng.uniform(1800.0, 2900.0)
             lamp = bpy.data.lights.new('lamp_%d' % idx, type='SPOT')
-            lamp.energy = LAMP_W * (0.75 + 0.5 * ((idx * 37) % 11) / 10.0)
-            lamp.color = blackbody_rgb(LAMP_K)
-            lamp.spot_size = math.radians(112)
-            lamp.spot_blend = 0.70
-            lamp.shadow_soft_size = 0.28
+            lamp.energy = LAMP_W * rng.uniform(0.6, 1.4)
+            lamp.color = blackbody_rgb(kelvin)
+            lamp.spot_size = math.radians(rng.uniform(62, 84))
+            lamp.spot_blend = 0.45
+            lamp.shadow_soft_size = rng.uniform(0.18, 0.34)
             ob = bpy.data.objects.new('lamp_%d' % idx, lamp)
             ob.location = (fx, fy, top - 0.02)
             bpy.context.collection.objects.link(ob)
@@ -1143,6 +1148,14 @@ def setup_sun(scn):
     ob.location = pos * 500
     ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.collection.objects.link(ob)
+    bounce = bpy.data.lights.new('bounce', type='AREA')
+    bounce.energy = 900.0
+    bounce.size = 900.0
+    bounce.color = (1.0, 0.86, 0.70)
+    bo = bpy.data.objects.new('bounce', bounce)
+    bo.location = (0, 0, 3.0)
+    bo.rotation_euler = (math.pi, 0, 0)
+    bpy.context.collection.objects.link(bo)
     glow = bpy.data.lights.new('skyglow', type='SUN')
     glow.energy = 0.70
     glow.angle = math.radians(35)
