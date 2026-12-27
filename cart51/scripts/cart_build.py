@@ -1,0 +1,1132 @@
+"""Build the Washington & Cherry 1969 night scene in Blender 4.2 / Cycles.
+
+    blender -b --python scripts/cart_build.py -- --osm data/osm_900m.json \
+        --dem data/dem --tex data/tex --out /tmp/cart51.blend [--radius 900]
+"""
+import math
+import os
+import random
+import sys
+
+import bmesh
+import bpy
+from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cart_osm as O                                        # noqa: E402
+
+MATS = ['asphalt', 'sidewalk', 'terrain', 'wall_a', 'wall_b', 'wall_c',
+        'wall_d', 'roof_tar', 'roof_tile', 'glass_dark', 'lit_1', 'lit_2',
+        'lit_3', 'lit_4', 'pole', 'glow', 'car_body', 'car_glass', 'chrome',
+        'taillight', 'leaf', 'bark', 'grass', 'gold', 'ring_red']
+MI = {name: i for i, name in enumerate(MATS)}
+
+WORLD_HEX = (0x0B / 255.0, 0x12 / 255.0, 0x24 / 255.0)
+WORLD_STRENGTH = 0.20
+SUN_STRENGTH = 0.28
+SUN_ANGLE_DEG = 7.0
+SUN_ELEV_DEG = 18.0
+SUN_AZIM_DEG = 312.0
+LAMP_K = 2400
+LAMP_W = 950.0
+LAMP_RADIUS = 0.45
+LIT_FRACTION = 0.22
+WIN_K_RANGE = (2700, 3500)
+WIN_STRENGTH_RANGE = (1.5, 4.0)
+EXPOSURE = 0.0
+GLARE_THRESHOLD = 2.0
+GLARE_MIX = -0.70
+GLARE_SIZE = 8
+DISPERSION = 0.005
+VIGNETTE = 0.20
+VOLUME_DENSITY = 0.002
+INDIRECT_CLAMP = 7.0
+SAMPLES = 64
+RES_X, RES_Y = 1440, 810
+RING_PIXEL = (750.0, 412.0)
+FOV_V_DEG = 32.0
+CAM_HORIZ = 305.8
+CAM_HEIGHT = 308.0
+TERRAIN_STEP = 8.0
+TERRAIN_HALF = 950.0
+
+
+def srgb_to_linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def blackbody_rgb(temp):
+    t = temp / 100.0
+    if t <= 66:
+        r = 255.0
+        g = 99.4708025861 * math.log(t) - 161.1195681661
+    else:
+        r = 329.698727446 * ((t - 60) ** -0.1332047592)
+        g = 288.1221695283 * ((t - 60) ** -0.0755148492)
+    if t >= 66:
+        b = 255.0
+    elif t <= 19:
+        b = 0.0
+    else:
+        b = 138.5177312231 * math.log(t - 10) - 305.0447927307
+    rgb = [max(0.0, min(255.0, v)) / 255.0 for v in (r, g, b)]
+    lin = [srgb_to_linear(v) for v in rgb]
+    peak = max(lin) or 1.0
+    return tuple(v / peak for v in lin)
+
+
+def clear_scene():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scn = bpy.context.scene
+    scn.unit_settings.system = 'METRIC'
+    scn.render.fps = 24
+    scn.render.resolution_x = RES_X
+    scn.render.resolution_y = RES_Y
+    scn.render.resolution_percentage = 100
+
+
+# ---------------------------------------------------------------- materials
+def _img(tex_dir, name):
+    for ext in ('.jpg', '.png'):
+        path = os.path.join(tex_dir, name + ext)
+        if os.path.exists(path):
+            return bpy.data.images.load(path, check_existing=True)
+    return None
+
+
+def _node_tree(mat):
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    out.location = (600, 0)
+    bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
+    bsdf.location = (300, 0)
+    nt.links.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+    return nt, bsdf
+
+
+def _textured(mat, tex_dir, asset, scale, tint=(1, 1, 1), normal_strength=1.0):
+    nt, bsdf = _node_tree(mat)
+    diff = _img(tex_dir, asset + '_Diffuse')
+    if diff is None:
+        bsdf.inputs['Base Color'].default_value = (0.25, 0.24, 0.23, 1)
+        bsdf.inputs['Roughness'].default_value = 0.7
+        return mat
+    coord = nt.nodes.new('ShaderNodeTexCoord')
+    coord.location = (-900, 0)
+    mapping = nt.nodes.new('ShaderNodeMapping')
+    mapping.location = (-720, 0)
+    mapping.inputs['Scale'].default_value = (scale, scale, scale)
+    nt.links.new(coord.outputs['Object'], mapping.inputs['Vector'])
+
+    def image_node(name, colorspace, y):
+        node = nt.nodes.new('ShaderNodeTexImage')
+        node.location = (-520, y)
+        img = _img(tex_dir, name)
+        if img is None:
+            return None
+        img.colorspace_settings.name = colorspace
+        node.image = img
+        node.projection = 'BOX'
+        node.projection_blend = 0.25
+        nt.links.new(mapping.outputs['Vector'], node.inputs['Vector'])
+        return node
+
+    tex = image_node(asset + '_Diffuse', 'sRGB', 200)
+    if tint != (1, 1, 1):
+        mix = nt.nodes.new('ShaderNodeMixRGB')
+        mix.blend_type = 'MULTIPLY'
+        mix.inputs['Fac'].default_value = 1.0
+        mix.inputs['Color2'].default_value = (*tint, 1)
+        nt.links.new(tex.outputs['Color'], mix.inputs['Color1'])
+        nt.links.new(mix.outputs['Color'], bsdf.inputs['Base Color'])
+    else:
+        nt.links.new(tex.outputs['Color'], bsdf.inputs['Base Color'])
+    rough = image_node(asset + '_Rough', 'Non-Color', -100)
+    if rough is not None:
+        nt.links.new(rough.outputs['Color'], bsdf.inputs['Roughness'])
+    nor = image_node(asset + '_nor_gl', 'Non-Color', -400)
+    if nor is not None:
+        nmap = nt.nodes.new('ShaderNodeNormalMap')
+        nmap.location = (-200, -400)
+        nmap.inputs['Strength'].default_value = normal_strength
+        nt.links.new(nor.outputs['Color'], nmap.inputs['Color'])
+        nt.links.new(nmap.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
+def _emission(name, color, strength):
+    m = bpy.data.materials.new(name)
+    nt, _ = _node_tree(m)
+    nt.nodes.remove(nt.nodes['Principled BSDF'])
+    emis = nt.nodes.new('ShaderNodeEmission')
+    emis.location = (300, 0)
+    emis.inputs['Color'].default_value = (*color, 1)
+    emis.inputs['Strength'].default_value = strength
+    nt.links.new(emis.outputs['Emission'],
+                 nt.nodes['Material Output'].inputs['Surface'])
+    return m
+
+
+def build_materials(tex_dir):
+    mats = {}
+
+    m = bpy.data.materials.new('asphalt')
+    _textured(m, tex_dir, 'asphalt_02', 0.16)
+    nt = m.node_tree
+    bsdf = nt.nodes['Principled BSDF']
+    bsdf.inputs['Roughness'].default_value = 0.42
+    noise = nt.nodes.new('ShaderNodeTexNoise')
+    noise.location = (-520, -150)
+    noise.inputs['Scale'].default_value = 0.045
+    noise.inputs['Detail'].default_value = 4.0
+    ramp = nt.nodes.new('ShaderNodeMapRange')
+    ramp.location = (-300, -150)
+    ramp.inputs['From Min'].default_value = 0.35
+    ramp.inputs['From Max'].default_value = 0.65
+    ramp.inputs['To Min'].default_value = 0.30
+    ramp.inputs['To Max'].default_value = 0.58
+    nt.links.new(noise.outputs['Fac'], ramp.inputs['Value'])
+    nt.links.new(ramp.outputs['Result'], bsdf.inputs['Roughness'])
+    mats['asphalt'] = m
+
+    m = bpy.data.materials.new('sidewalk')
+    _textured(m, tex_dir, 'concrete_wall_008', 0.35, tint=(1.05, 1.02, 0.98))
+    mats['sidewalk'] = m
+
+    m = bpy.data.materials.new('terrain')
+    nt, bsdf = _node_tree(m)
+    bsdf.inputs['Base Color'].default_value = (0.035, 0.033, 0.030, 1)
+    bsdf.inputs['Roughness'].default_value = 0.92
+    mats['terrain'] = m
+
+    for key, asset, tint, scale in [
+            ('wall_a', 'brick_4', (1.0, 0.97, 0.95), 0.30),
+            ('wall_b', 'white_stucco', (1.0, 1.0, 1.0), 0.22),
+            ('wall_c', 'grey_plaster', (0.98, 1.0, 1.02), 0.26),
+            ('wall_d', 'wood_planks_dirt', (1.0, 0.98, 0.94), 0.35)]:
+        m = bpy.data.materials.new(key)
+        _textured(m, tex_dir, asset, scale, tint=tint)
+        mats[key] = m
+
+    m = bpy.data.materials.new('roof_tar')
+    _textured(m, tex_dir, 'asphalt_02', 0.55, tint=(0.55, 0.55, 0.58),
+              normal_strength=0.6)
+    mats['roof_tar'] = m
+
+    m = bpy.data.materials.new('roof_tile')
+    _textured(m, tex_dir, 'grey_roof_tiles', 0.45, tint=(0.75, 0.72, 0.70))
+    mats['roof_tile'] = m
+
+    m = bpy.data.materials.new('glass_dark')
+    nt, bsdf = _node_tree(m)
+    bsdf.inputs['Base Color'].default_value = (0.012, 0.014, 0.018, 1)
+    bsdf.inputs['Roughness'].default_value = 0.16
+    bsdf.inputs['Specular IOR Level'].default_value = 0.6
+    mats['glass_dark'] = m
+
+    rng = random.Random(1969)
+    for i in range(4):
+        temp = rng.uniform(*WIN_K_RANGE)
+        strength = rng.uniform(*WIN_STRENGTH_RANGE)
+        m = _emission('lit_%d' % (i + 1), blackbody_rgb(temp), strength)
+        m['kelvin'] = round(temp, 1)
+        m['strength'] = round(strength, 3)
+        mats['lit_%d' % (i + 1)] = m
+
+    m = bpy.data.materials.new('pole')
+    nt, bsdf = _node_tree(m)
+    bsdf.inputs['Base Color'].default_value = (0.035, 0.035, 0.037, 1)
+    bsdf.inputs['Roughness'].default_value = 0.55
+    bsdf.inputs['Metallic'].default_value = 0.7
+    mats['pole'] = m
+
+    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 22.0)
+
+    m = bpy.data.materials.new('car_body')
+    nt, bsdf = _node_tree(m)
+    bsdf.inputs['Base Color'].default_value = (0.018, 0.020, 0.026, 1)
+    bsdf.inputs['Roughness'].default_value = 0.28
+    bsdf.inputs['Metallic'].default_value = 0.65
+    mats['car_body'] = m
+
+    m = bpy.data.materials.new('car_glass')
+    nt, bsdf = _node_tree(m)
+    bsdf.inputs['Base Color'].default_value = (0.01, 0.012, 0.014, 1)
+    bsdf.inputs['Roughness'].default_value = 0.08
+    mats['car_glass'] = m
+
+    m = bpy.data.materials.new('chrome')
+    nt, bsdf = _node_tree(m)
+    bsdf.inputs['Base Color'].default_value = (0.62, 0.62, 0.64, 1)
+    bsdf.inputs['Roughness'].default_value = 0.18
+    bsdf.inputs['Metallic'].default_value = 1.0
+    mats['chrome'] = m
+
+    mats['taillight'] = _emission('taillight', (0.55, 0.02, 0.01), 1.6)
+
+    m = bpy.data.materials.new('leaf')
+    nt, bsdf = _node_tree(m)
+    bsdf.inputs['Base Color'].default_value = (0.014, 0.022, 0.012, 1)
+    bsdf.inputs['Roughness'].default_value = 0.85
+    mats['leaf'] = m
+
+    m = bpy.data.materials.new('bark')
+    nt, bsdf = _node_tree(m)
+    bsdf.inputs['Base Color'].default_value = (0.020, 0.016, 0.013, 1)
+    bsdf.inputs['Roughness'].default_value = 0.9
+    mats['bark'] = m
+
+    m = bpy.data.materials.new('grass')
+    nt, bsdf = _node_tree(m)
+    bsdf.inputs['Base Color'].default_value = (0.018, 0.026, 0.014, 1)
+    bsdf.inputs['Roughness'].default_value = 0.95
+    mats['grass'] = m
+
+    mats['gold'] = _emission('gold', (1.0, 0.72, 0.28), 2.2)
+    mats['ring_red'] = _emission('ring_red', (0.85, 0.05, 0.04), 2.6)
+    return mats
+
+
+def apply_mats(obj, mats):
+    for name in MATS:
+        obj.data.materials.append(mats[name])
+    return obj
+
+
+# ---------------------------------------------------------------- spatial index
+class SegIndex:
+    """Coarse grid over road segments, for corridor tests."""
+
+    def __init__(self, cell=25.0):
+        self.cell = cell
+        self.grid = {}
+
+    def add(self, a, b, width):
+        x0, x1 = sorted((a[0], b[0]))
+        y0, y1 = sorted((a[1], b[1]))
+        for cx in range(int(x0 // self.cell), int(x1 // self.cell) + 1):
+            for cy in range(int(y0 // self.cell), int(y1 // self.cell) + 1):
+                self.grid.setdefault((cx, cy), []).append((a, b, width))
+
+    def near(self, p, pad=0.0):
+        cx, cy = int(p[0] // self.cell), int(p[1] // self.cell)
+        out = []
+        r = int(math.ceil(pad / self.cell)) + 1
+        for i in range(-r, r + 1):
+            for j in range(-r, r + 1):
+                out.extend(self.grid.get((cx + i, cy + j), ()))
+        return out
+
+    def clearance(self, p):
+        """Distance to the nearest carriageway edge (negative = on the road)."""
+        best = 1e9
+        for a, b, w in self.near(p):
+            d = O.point_seg_dist(p, a, b) - w * 0.5
+            if d < best:
+                best = d
+        return best
+
+
+# ---------------------------------------------------------------- terrain
+def build_terrain(dem, mats):
+    n = int(round(2 * TERRAIN_HALF / TERRAIN_STEP)) + 1
+    xs = [-TERRAIN_HALF + i * TERRAIN_STEP for i in range(n)]
+    ys = [-TERRAIN_HALF + j * TERRAIN_STEP for j in range(n)]
+    verts = []
+    for y in ys:
+        for x in xs:
+            verts.append((x, y, dem.sample(x, y)))
+    faces = []
+    for j in range(n - 1):
+        for i in range(n - 1):
+            a = j * n + i
+            faces.append((a, a + 1, a + n + 1, a + n))
+    me = bpy.data.meshes.new('terrain')
+    me.from_pydata(verts, [], faces)
+    me.update()
+    obj = bpy.data.objects.new('terrain', me)
+    bpy.context.collection.objects.link(obj)
+    apply_mats(obj, mats)
+    for poly in me.polygons:
+        poly.material_index = MI['terrain']
+        poly.use_smooth = True
+    return obj
+
+
+# ---------------------------------------------------------------- roads
+def ribbon_verts(pts, width, dem, lift, offset=0.0):
+    left, right = O.ribbon(pts, width, offset)
+    return left, right
+
+
+def build_roads(roads, dem, mats, index):
+    bm = bmesh.new()
+    count = 0
+    for road in roads:
+        pts = O.densify(road['pts'], 6.0)
+        if len(pts) < 2:
+            continue
+        w = road['width']
+        left, right = ribbon_verts(pts, w, dem, 0.06)
+        vleft = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.06))
+                 for p in left]
+        vright = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.06))
+                  for p in right]
+        for i in range(len(pts) - 1):
+            try:
+                bm.faces.new((vleft[i], vright[i], vright[i + 1], vleft[i + 1]))
+                count += 1
+            except ValueError:
+                pass
+        for a, b in zip(pts, pts[1:]):
+            index.add(a, b, w)
+    me = bpy.data.meshes.new('roads')
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new('roads', me)
+    bpy.context.collection.objects.link(obj)
+    apply_mats(obj, mats)
+    for poly in me.polygons:
+        poly.material_index = MI['asphalt']
+    return obj, count
+
+
+def build_sidewalks(roads, dem, mats, index):
+    bm = bmesh.new()
+    quads = 0
+    for road in roads:
+        if road['cls'] not in O.SIDEWALK_CLASSES:
+            continue
+        pts = O.densify(road['pts'], 6.0)
+        if len(pts) < 2:
+            continue
+        for side in (-1.0, 1.0):
+            off = (road['width'] * 0.5 + O.SIDEWALK_W * 0.5) * side
+            left, right = O.band(pts, off, O.SIDEWALK_W)
+            for i in range(len(pts) - 1):
+                mid = ((left[i][0] + right[i][0]) * 0.5, (left[i][1] + right[i][1]) * 0.5)
+                if index.clearance(mid) < 0.4:
+                    continue
+                quad = [(left[i], 0), (right[i], 0), (right[i + 1], 0), (left[i + 1], 0)]
+                vs = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.17))
+                      for p, _ in quad]
+                try:
+                    bm.faces.new(vs)
+                    quads += 1
+                except ValueError:
+                    pass
+    me = bpy.data.meshes.new('sidewalks')
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new('sidewalks', me)
+    bpy.context.collection.objects.link(obj)
+    apply_mats(obj, mats)
+    for poly in me.polygons:
+        poly.material_index = MI['sidewalk']
+    return obj, quads
+
+
+# ---------------------------------------------------------------- helpers
+def _add_face(bm, coords, mat_idx, want_dir):
+    verts = [bm.verts.new(c) for c in coords]
+    try:
+        face = bm.faces.new(verts)
+    except ValueError:
+        return None
+    face.material_index = mat_idx
+    face.normal_update()
+    if face.normal.dot(Vector(want_dir)) < 0:
+        face.normal_flip()
+    return face
+
+
+def _ccw(pts):
+    s = 0.0
+    for i in range(len(pts)):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % len(pts)]
+        s += x0 * y1 - x1 * y0
+    return pts if s > 0 else list(reversed(pts))
+
+
+def _obb(pts):
+    best = None
+    for step in range(0, 180, 2):
+        t = math.radians(step)
+        ca, sa = math.cos(t), math.sin(t)
+        us = [x * ca + y * sa for x, y in pts]
+        vs = [-x * sa + y * ca for x, y in pts]
+        au, av = max(us) - min(us), max(vs) - min(vs)
+        area = au * av
+        if best is None or area < best[0]:
+            best = (area, ca, sa, min(us), max(us), min(vs), max(vs))
+    area, ca, sa, u0, u1, v0, v1 = best
+    uc, vc = (u0 + u1) * 0.5, (v0 + v1) * 0.5
+    return {'centre': (uc * ca - vc * sa, uc * sa + vc * ca),
+            'u': (ca, sa), 'v': (-sa, ca),
+            'hu': (u1 - u0) * 0.5, 'hv': (v1 - v0) * 0.5, 'area': area}
+
+
+def _clip_to_roads(pts, index, push=0.35):
+    out = []
+    for p in pts:
+        best = None
+        for a, b, w in index.near(p, 30.0):
+            d = O.point_seg_dist(p, a, b)
+            if best is None or d < best[0]:
+                best = (d, a, b, w)
+        if best is not None:
+            d, a, b, w = best
+            limit = w * 0.5 + push
+            if d < limit:
+                dx, dy = p[0] - a[0], p[1] - a[1]
+                L = math.hypot(dx, dy)
+                if L < 1e-6:
+                    dx, dy = b[0] - a[0], b[1] - a[1]
+                    L = math.hypot(dx, dy) or 1.0
+                    dx, dy = -dy, dx
+                out.append((a[0] + dx / L * limit, a[1] + dy / L * limit))
+                continue
+        out.append(p)
+    return out
+
+
+# ---------------------------------------------------------------- buildings
+def build_buildings(buildings, dem, mats, index, radius, rng_seed=1969):
+    bm = bmesh.new()
+    rng = random.Random(rng_seed)
+    kept = dropped = lit = dark = 0
+    heights = []
+    for b in buildings:
+        pts = b['pts']
+        cx, cy = O.polygon_centroid(pts)
+        if math.hypot(cx - O.RING_XY[0], cy - O.RING_XY[1]) > radius:
+            continue
+        if index.clearance((cx, cy)) < 0.8:
+            dropped += 1
+            continue
+        pts = _clip_to_roads(pts, index)
+        if len(pts) < 3:
+            dropped += 1
+            continue
+        pts = _ccw(pts)
+        base = min(dem.sample(x, y) for x, y in pts) - 1.2
+        height = b['height']
+        roof_h = b['roof_h'] if b['roof_h'] else min(2.4, max(1.2, height * 0.28))
+        if b['roof_shape'] == 'flat':
+            roof_h = 0.0
+        eave = base + 1.2 + (height - roof_h)
+        wall_mat = MI[rng.choice(['wall_a', 'wall_b', 'wall_c', 'wall_d'])]
+        roof_mat = MI['roof_tile'] if rng.random() < 0.18 else MI['roof_tar']
+        n = len(pts)
+        for i in range(n):
+            p0, p1 = pts[i], pts[(i + 1) % n]
+            ex, ey = p1[0] - p0[0], p1[1] - p0[1]
+            L = math.hypot(ex, ey)
+            if L < 0.8:
+                continue
+            nx, ny = ey / L, -ex / L
+            _add_face(bm, [(p0[0], p0[1], base), (p1[0], p1[1], base),
+                           (p1[0], p1[1], eave), (p0[0], p0[1], eave)],
+                      wall_mat, (nx, ny, 0))
+            if height > 5.0:
+                _add_face(bm, [(p0[0] + nx * 0.22, p0[1] + ny * 0.22, eave - 0.34),
+                               (p1[0] + nx * 0.22, p1[1] + ny * 0.22, eave - 0.34),
+                               (p1[0] + nx * 0.22, p1[1] + ny * 0.22, eave),
+                               (p0[0] + nx * 0.22, p0[1] + ny * 0.22, eave)],
+                          wall_mat, (nx, ny, 0.15))
+            if L < 3.4 or (eave - base) < 3.2:
+                continue
+            floors = max(1, int(round((height - roof_h) / 3.1)))
+            bays = max(1, int(L / 2.9))
+            win_w = min(1.35, (L / bays) * 0.55)
+            win_h = 1.45
+            ux, uy = ex / L, ey / L
+            for f in range(floors):
+                zc = base + 1.2 + (f + 0.52) * ((height - roof_h) / floors)
+                if zc + win_h * 0.5 > eave - 0.25:
+                    continue
+                for k in range(bays):
+                    t = (k + 0.5) / bays
+                    wcx = p0[0] + ex * t
+                    wcy = p0[1] + ey * t
+                    half = win_w * 0.5
+                    off = 0.055
+                    c0 = (wcx - ux * half + nx * off, wcy - uy * half + ny * off)
+                    c1 = (wcx + ux * half + nx * off, wcy + uy * half + ny * off)
+                    z0, z1 = zc - win_h * 0.5, zc + win_h * 0.5
+                    if rng.random() < LIT_FRACTION:
+                        mat = MI['lit_%d' % (1 + rng.randrange(4))]
+                        lit += 1
+                    else:
+                        mat = MI['glass_dark']
+                        dark += 1
+                    _add_face(bm, [(c0[0], c0[1], z0), (c1[0], c1[1], z0),
+                                   (c1[0], c1[1], z1), (c0[0], c0[1], z1)],
+                              mat, (nx, ny, 0))
+        box = _obb(pts)
+        ux, uy = box['u']
+        vx, vy = box['v']
+        cx2, cy2 = box['centre']
+        hu, hv = box['hu'] + 0.35, box['hv'] + 0.35
+        shape = b['roof_shape'] if b['roof_shape'] in ('gabled', 'hipped') else 'gabled'
+        if box['area'] > 420.0:
+            shape = 'flat'
+        if shape == 'flat':
+            _add_face(bm, [(x, y, eave) for x, y in pts], roof_mat, (0, 0, 1))
+        else:
+            def P(u, v, z):
+                return (cx2 + ux * u + vx * v, cy2 + uy * u + vy * v, z)
+            if hu >= hv:
+                a, bb = hu, hv
+                e = [P(-a, -bb, eave), P(a, -bb, eave), P(a, bb, eave), P(-a, bb, eave)]
+                r0, r1 = (-a, a) if shape == 'gabled' else (-a + bb, a - bb)
+                ridge = [P(r0, 0, eave + roof_h), P(r1, 0, eave + roof_h)]
+            else:
+                a, bb = hv, hu
+                e = [P(-bb, -a, eave), P(bb, -a, eave), P(bb, a, eave), P(-bb, a, eave)]
+                r0, r1 = (-a, a) if shape == 'gabled' else (-a + bb, a - bb)
+                ridge = [P(0, r0, eave + roof_h), P(0, r1, eave + roof_h)]
+            _add_face(bm, [e[0], e[1], ridge[1], ridge[0]], roof_mat, (0, 0, 1))
+            _add_face(bm, [e[2], e[3], ridge[0], ridge[1]], roof_mat, (0, 0, 1))
+            if shape == 'gabled':
+                _add_face(bm, [e[1], e[2], ridge[1]], wall_mat, (0, 0, 0.5))
+                _add_face(bm, [e[3], e[0], ridge[0]], wall_mat, (0, 0, 0.5))
+            else:
+                _add_face(bm, [e[1], e[2], ridge[1]], roof_mat, (0, 0, 1))
+                _add_face(bm, [e[3], e[0], ridge[0]], roof_mat, (0, 0, 1))
+        kept += 1
+        heights.append(height)
+    bm.normal_update()
+    me = bpy.data.meshes.new('city')
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new('city', me)
+    bpy.context.collection.objects.link(obj)
+    apply_mats(obj, mats)
+    return obj, {'buildings': kept, 'dropped': dropped, 'windows_lit': lit,
+                 'windows_dark': dark,
+                 'height_median': sorted(heights)[len(heights) // 2] if heights else 0}
+
+
+# ---------------------------------------------------------------- vegetation
+def _cone(bm, cx, cy, z, r, h, mat, sides=7):
+    apex = bm.verts.new((cx, cy, z + h))
+    ring = [bm.verts.new((cx + r * math.cos(2 * math.pi * i / sides),
+                          cy + r * math.sin(2 * math.pi * i / sides), z))
+            for i in range(sides)]
+    for i in range(sides):
+        f = bm.faces.new((ring[i], ring[(i + 1) % sides], apex))
+        f.material_index = mat
+    f = bm.faces.new(list(reversed(ring)))
+    f.material_index = mat
+
+
+def _cyl(bm, cx, cy, z, r, h, mat, sides=6):
+    lo = [bm.verts.new((cx + r * math.cos(2 * math.pi * i / sides),
+                        cy + r * math.sin(2 * math.pi * i / sides), z)) for i in range(sides)]
+    hi = [bm.verts.new((cx + r * math.cos(2 * math.pi * i / sides),
+                        cy + r * math.sin(2 * math.pi * i / sides), z + h)) for i in range(sides)]
+    for i in range(sides):
+        f = bm.faces.new((lo[i], lo[(i + 1) % sides], hi[(i + 1) % sides], hi[i]))
+        f.material_index = mat
+    f = bm.faces.new(list(reversed(hi)))
+    f.material_index = mat
+
+
+def _conifer(bm, x, y, z, h, rng):
+    trunk_h = h * 0.28
+    _cyl(bm, x, y, z, h * 0.022, trunk_h, MI['bark'], 5)
+    for i in range(3):
+        t = i / 3.0
+        zz = z + trunk_h * 0.6 + t * h * 0.62
+        rr = h * (0.17 - 0.045 * i) * rng.uniform(0.85, 1.15)
+        _cone(bm, x, y, zz, rr, h * (0.46 - 0.07 * i), MI['leaf'], 7)
+
+
+def _broadleaf(bm, x, y, z, h, rng):
+    _cyl(bm, x, y, z, h * 0.028, h * 0.45, MI['bark'], 5)
+    cx, cy, cz = x, y, z + h * 0.62
+    r = h * 0.30
+    _cone(bm, cx, cy, cz - r * 0.5, r, r * 1.5, MI['leaf'], 7)
+    _cone(bm, cx, cy, cz + r * 0.1, r * 0.75, r * 1.2, MI['leaf'], 7)
+
+
+def _frange(a, b, step):
+    v = a
+    while v < b:
+        yield v
+        v += step
+
+
+def _point_in_poly(p, poly):
+    x, y = p
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x0, y0 = poly[i]
+        x1, y1 = poly[(i + 1) % n]
+        if (y0 > y) != (y1 > y):
+            xin = (x1 - x0) * (y - y0) / (y1 - y0 + 1e-12) + x0
+            if x < xin:
+                inside = not inside
+    return inside
+
+
+def build_vegetation(data, dem, mats, index, radius):
+    bm = bmesh.new()
+    rng = random.Random(5150)
+    count = 0
+    for x, y in data['trees']:
+        if math.hypot(x - O.RING_XY[0], y - O.RING_XY[1]) > radius:
+            continue
+        if index.clearance((x, y)) < 1.0:
+            continue
+        z = dem.sample(x, y)
+        if rng.random() < 0.55:
+            _conifer(bm, x, y, z, rng.uniform(9, 16), rng)
+        else:
+            _broadleaf(bm, x, y, z, rng.uniform(7, 12), rng)
+        count += 1
+    for poly in data['woods']:
+        xs = [p[0] for p in poly]
+        ys = [p[1] for p in poly]
+        for gx in _frange(min(xs), max(xs), 9.0):
+            for gy in _frange(min(ys), max(ys), 9.0):
+                px = gx + rng.uniform(-3.4, 3.4)
+                py = gy + rng.uniform(-3.4, 3.4)
+                if not _point_in_poly((px, py), poly):
+                    continue
+                if index.clearance((px, py)) < 1.2:
+                    continue
+                if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) > radius:
+                    continue
+                _conifer(bm, px, py, dem.sample(px, py), rng.uniform(10, 19), rng)
+                count += 1
+    me = bpy.data.meshes.new('vegetation')
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new('vegetation', me)
+    bpy.context.collection.objects.link(obj)
+    apply_mats(obj, mats)
+    return obj, count
+
+
+# ---------------------------------------------------------------- street props
+MAX_LIGHTS = 30
+
+
+def build_lamps(roads, dem, mats, index):
+    bm = bmesh.new()
+    cands = []
+    for road in roads:
+        if road['cls'] not in O.SIDEWALK_CLASSES:
+            continue
+        pts = O.densify(road['pts'], 30.0)
+        for i, p in enumerate(pts):
+            if math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1]) > 420:
+                continue
+            side = 1.0 if (i % 2 == 0) else -1.0
+            if i + 1 < len(pts):
+                dx, dy = pts[i + 1][0] - p[0], pts[i + 1][1] - p[1]
+            else:
+                dx, dy = p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]
+            L = math.hypot(dx, dy) or 1.0
+            nx, ny = -dy / L, dx / L
+            off = road['width'] * 0.5 + 0.75
+            px, py = p[0] + nx * off * side, p[1] + ny * off * side
+            if index.clearance((px, py)) < 0.6:
+                continue
+            if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) < 14:
+                continue
+            cands.append((px, py))
+    kept = []
+    for p in cands:
+        if all(math.hypot(p[0] - q[0], p[1] - q[1]) > 22 for q in kept):
+            kept.append(p)
+    kept.sort(key=lambda p: math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1]))
+    lights = 0
+    for idx, (px, py) in enumerate(kept):
+        z = dem.sample(px, py)
+        _cyl(bm, px, py, z, 0.11, 6.4, MI['pole'], 6)
+        _cyl(bm, px, py, z + 6.4, 0.06, 0.35, MI['pole'], 5)
+        fi = bm.verts.new((px, py, z + 6.6))
+        ring = [bm.verts.new((px + 0.26 * math.cos(2 * math.pi * i / 6),
+                              py + 0.26 * math.sin(2 * math.pi * i / 6), z + 6.45))
+                for i in range(6)]
+        for i in range(6):
+            f = bm.faces.new((ring[i], ring[(i + 1) % 6], fi))
+            f.material_index = MI['glow']
+        if idx < MAX_LIGHTS:
+            lamp = bpy.data.lights.new('lamp_%d' % idx, type='SPOT')
+            lamp.energy = LAMP_W
+            lamp.color = blackbody_rgb(LAMP_K)
+            lamp.spot_size = math.radians(78)
+            lamp.spot_blend = 0.65
+            lamp.shadow_soft_size = LAMP_RADIUS
+            ob = bpy.data.objects.new('lamp_%d' % idx, lamp)
+            ob.location = (px, py, z + 6.4)
+            bpy.context.collection.objects.link(ob)
+            lights += 1
+    me = bpy.data.meshes.new('lamps')
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new('lamps', me)
+    bpy.context.collection.objects.link(obj)
+    apply_mats(obj, mats)
+    return obj, len(kept), lights
+
+
+def _car(bm, cx, cy, z, ang, rng):
+    ca, sa = math.cos(ang), math.sin(ang)
+
+    def P(fwd, lat, h):
+        return (cx + ca * fwd - sa * lat, cy + sa * fwd + ca * lat, z + h)
+
+    def box(f0, f1, l0, l1, h0, h1, mat):
+        corners = [P(f0, l0, h0), P(f1, l0, h0), P(f1, l1, h0), P(f0, l1, h0),
+                   P(f0, l0, h1), P(f1, l0, h1), P(f1, l1, h1), P(f0, l1, h1)]
+        v = [bm.verts.new(c) for c in corners]
+        for face in ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4),
+                     (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+            f = bm.faces.new([v[i] for i in face])
+            f.material_index = mat
+            f.normal_update()
+    body_h = rng.uniform(0.62, 0.72)
+    box(-2.35, 2.35, -0.92, 0.92, 0.34, 0.34 + body_h, MI['car_body'])
+    box(-1.15, 1.05, -0.82, 0.82, 0.34 + body_h, 1.42, MI['car_glass'])
+    box(2.30, 2.40, -0.75, 0.75, 0.55, 0.72, MI['chrome'])
+    box(-2.40, -2.30, -0.75, 0.75, 0.62, 0.74, MI['taillight'])
+    for fwd in (-1.55, 1.45):
+        for lat in (-0.86, 0.86):
+            _wheel(bm, P(fwd, lat, 0.33), ca, sa, rng)
+
+
+def _wheel(bm, centre, ca, sa, rng):
+    cx, cy, cz = centre
+    r = 0.33
+    sides = 10
+    outer, inner = [], []
+    for i in range(sides):
+        a = 2 * math.pi * i / sides
+        dz = math.sin(a) * r
+        dy = math.cos(a) * r
+        for lat, store in ((0.11, outer), (-0.11, inner)):
+            store.append(bm.verts.new((cx - sa * lat + ca * dy * 0,
+                                       cy + ca * lat, cz + dz)))
+    for i in range(sides):
+        j = (i + 1) % sides
+        f = bm.faces.new((outer[i], outer[j], inner[j], inner[i]))
+        f.material_index = MI['pole']
+        f.normal_update()
+
+
+def build_cars(roads, dem, mats, index):
+    bm = bmesh.new()
+    rng = random.Random(77)
+    placed = 0
+    tries = 0
+    while placed < 14 and tries < 4000:
+        tries += 1
+        road = rng.choice(roads)
+        if road['cls'] not in ('residential', 'tertiary', 'secondary', 'unclassified'):
+            continue
+        pts = road['pts']
+        if len(pts) < 2:
+            continue
+        i = rng.randrange(len(pts) - 1)
+        a, b = pts[i], pts[i + 1]
+        t = rng.random()
+        px, py = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+        d = math.hypot(px - O.RING_XY[0], py - O.RING_XY[1])
+        if d > 260 or d < 18:
+            continue
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L = math.hypot(dx, dy) or 1.0
+        ang = math.atan2(dy, dx)
+        nx, ny = -dy / L, dx / L
+        off = (road['width'] * 0.5 - 1.35) * rng.choice((-1, 1))
+        cx, cy = px + nx * off, py + ny * off
+        _car(bm, cx, cy, dem.sample(cx, cy), ang, rng)
+        placed += 1
+    me = bpy.data.meshes.new('cars')
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new('cars', me)
+    bpy.context.collection.objects.link(obj)
+    apply_mats(obj, mats)
+    return obj, placed
+
+
+def build_ring_and_route(roads, dem, mats):
+    z = dem.sample(*O.RING_XY)
+    bpy.ops.mesh.primitive_torus_add(major_radius=11.0, minor_radius=0.55,
+                                     major_segments=64, minor_segments=10,
+                                     location=(O.RING_XY[0], O.RING_XY[1], z + 0.35))
+    ring = bpy.context.object
+    ring.name = 'ring'
+    ring.data.materials.append(mats['ring_red'])
+    best = None
+    for road in roads:
+        for p in O.densify(road['pts'], 6.0):
+            d = math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1])
+            if best is None or d < best[0]:
+                best = (d, road)
+    route = None
+    if best is not None:
+        pts = O.densify(best[1]['pts'], 6.0)
+        seg = [p for p in pts
+               if math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1]) < 200]
+        if len(seg) > 3:
+            bm = bmesh.new()
+            left, right = O.ribbon(seg, 1.6)
+            vl = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.12)) for p in left]
+            vr = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.12)) for p in right]
+            for i in range(len(seg) - 1):
+                try:
+                    bm.faces.new((vl[i], vr[i], vr[i + 1], vl[i + 1]))
+                except ValueError:
+                    pass
+            me = bpy.data.meshes.new('route')
+            bm.to_mesh(me)
+            bm.free()
+            route = bpy.data.objects.new('route', me)
+            bpy.context.collection.objects.link(route)
+            route.data.materials.append(mats['gold'])
+            for poly in me.polygons:
+                poly.material_index = 0
+    return ring, route
+
+
+# ---------------------------------------------------------------- world / light
+def setup_world(scn):
+    world = bpy.data.worlds.new('world')
+    world.use_nodes = True
+    scn.world = world
+    nt = world.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputWorld')
+    bg = nt.nodes.new('ShaderNodeBackground')
+    lin = tuple(srgb_to_linear(c) for c in WORLD_HEX)
+    bg.inputs['Color'].default_value = (*lin, 1)
+    bg.inputs['Strength'].default_value = WORLD_STRENGTH
+    nt.links.new(bg.outputs['Background'], out.inputs['Surface'])
+    if VOLUME_DENSITY > 0:
+        vol = nt.nodes.new('ShaderNodeVolumePrincipled')
+        vol.inputs['Density'].default_value = VOLUME_DENSITY
+        vol.inputs['Color'].default_value = (0.72, 0.80, 1.0, 1)
+        vol.inputs['Anisotropy'].default_value = 0.35
+        nt.links.new(vol.outputs['Volume'], out.inputs['Volume'])
+    return world
+
+
+def setup_sun(scn):
+    sun = bpy.data.lights.new('moon', type='SUN')
+    sun.energy = SUN_STRENGTH
+    sun.angle = math.radians(SUN_ANGLE_DEG)
+    sun.color = (0.55, 0.68, 1.0)
+    ob = bpy.data.objects.new('moon', sun)
+    el = math.radians(SUN_ELEV_DEG)
+    az = math.radians(SUN_AZIM_DEG)
+    pos = Vector((math.sin(az) * math.cos(el), math.cos(az) * math.cos(el), math.sin(el)))
+    ob.location = pos * 500
+    ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
+    bpy.context.collection.objects.link(ob)
+    return ob
+
+
+def setup_camera(scn, dem):
+    from bpy_extras.object_utils import world_to_camera_view
+    target = Vector((O.RING_XY[0], O.RING_XY[1], dem.sample(*O.RING_XY)))
+    cam_data = bpy.data.cameras.new('camera')
+    cam_data.sensor_fit = 'VERTICAL'
+    cam_data.sensor_height = 24.0
+    cam_data.lens = (24.0 * 0.5) / math.tan(math.radians(FOV_V_DEG * 0.5))
+    cam_data.clip_start = 1.0
+    cam_data.clip_end = 6000.0
+    cam = bpy.data.objects.new('camera', cam_data)
+    bpy.context.collection.objects.link(cam)
+    pos = Vector((target.x, target.y - CAM_HORIZ, target.z + CAM_HEIGHT))
+    cam.location = pos
+    cam.rotation_euler = (target - pos).to_track_quat('-Z', 'Y').to_euler()
+    scn.camera = cam
+    bpy.context.view_layer.update()
+
+    def pixel(shift_x, shift_y):
+        cam_data.shift_x = shift_x
+        cam_data.shift_y = shift_y
+        bpy.context.view_layer.update()
+        co = world_to_camera_view(scn, cam, target)
+        return co.x * RES_X, (1.0 - co.y) * RES_Y
+
+    px, py = pixel(0.0, 0.0)
+    px2, py2 = pixel(0.01, 0.0)
+    px3, py3 = pixel(0.0, 0.01)
+    kx = (px2 - px) / 0.01 or 1e-6
+    ky = (py3 - py) / 0.01 or 1e-6
+    sx = (RING_PIXEL[0] - px) / kx
+    sy = (RING_PIXEL[1] - py) / ky
+    px, py = pixel(sx, sy)
+    cam_data.shift_x, cam_data.shift_y = sx, sy
+    bpy.context.view_layer.update()
+    info = {'camera_location': [round(v, 2) for v in cam.location],
+            'lens_mm': round(cam_data.lens, 2),
+            'shift_x': round(sx, 5), 'shift_y': round(sy, 5),
+            'ring_pixel': [round(px, 1), round(py, 1)],
+            'camera_height_above_ring': round(cam.location.z - target.z, 1),
+            'horizontal_distance': round(CAM_HORIZ, 1),
+            'tilt_deg': round(math.degrees(math.atan2(CAM_HEIGHT, CAM_HORIZ)), 2)}
+    return cam, info
+
+
+# ---------------------------------------------------------------- grade
+def setup_color(scn):
+    scn.view_settings.view_transform = 'AgX'
+    for look in ('AgX - Medium High Contrast', 'AgX - Base Contrast', 'None'):
+        try:
+            scn.view_settings.look = look
+            break
+        except TypeError:
+            continue
+    scn.view_settings.exposure = EXPOSURE
+    scn.view_settings.gamma = 1.0
+
+
+def setup_compositor(scn):
+    scn.use_nodes = True
+    nt = scn.node_tree
+    nt.nodes.clear()
+    rl = nt.nodes.new('CompositorNodeRLayers')
+    rl.location = (-800, 0)
+    glare = nt.nodes.new('CompositorNodeGlare')
+    glare.location = (-560, 0)
+    glare.glare_type = 'FOG_GLOW'
+    glare.threshold = GLARE_THRESHOLD
+    glare.mix = GLARE_MIX
+    glare.size = GLARE_SIZE
+    glare.quality = 'HIGH'
+    cb = nt.nodes.new('CompositorNodeColorBalance')
+    cb.location = (-320, 0)
+    cb.correction_method = 'OFFSET_POWER_SLOPE'
+    cb.offset = (0.985, 0.995, 1.030)
+    cb.power = (1.0, 1.0, 1.0)
+    cb.slope = (1.035, 1.0, 0.975)
+    lens = nt.nodes.new('CompositorNodeLensdist')
+    lens.location = (-80, 0)
+    for sock, val in (('Distort', -0.004), ('Dispersion', DISPERSION)):
+        if sock in lens.inputs:
+            lens.inputs[sock].default_value = val
+    for attr, val in (('distortion', -0.004), ('dispersion', DISPERSION)):
+        if hasattr(lens, attr):
+            setattr(lens, attr, val)
+    mask = nt.nodes.new('CompositorNodeEllipseMask')
+    mask.location = (-560, -320)
+    mask.width = 0.92
+    mask.height = 0.92
+    mask.x = 0.5
+    mask.y = 0.5
+    blur = nt.nodes.new('CompositorNodeBlur')
+    blur.location = (-340, -320)
+    blur.filter_type = 'GAUSS'
+    blur.size_x = 220
+    blur.size_y = 220
+    mix = nt.nodes.new('CompositorNodeMixRGB')
+    mix.location = (160, 0)
+    mix.blend_type = 'MULTIPLY'
+    mix.inputs[0].default_value = VIGNETTE
+    comp = nt.nodes.new('CompositorNodeComposite')
+    comp.location = (400, 0)
+    nt.links.new(rl.outputs['Image'], glare.inputs['Image'])
+    nt.links.new(glare.outputs['Image'], cb.inputs['Image'])
+    nt.links.new(cb.outputs['Image'], lens.inputs['Image'])
+    nt.links.new(mask.outputs['Mask'], blur.inputs['Image'])
+    nt.links.new(lens.outputs['Image'], mix.inputs[1])
+    nt.links.new(blur.outputs['Image'], mix.inputs[2])
+    nt.links.new(mix.outputs[0], comp.inputs['Image'])
+
+
+def setup_cycles(scn):
+    scn.render.engine = 'CYCLES'
+    cy = scn.cycles
+    cy.device = 'CPU'
+    cy.samples = SAMPLES
+    cy.use_adaptive_sampling = True
+    cy.adaptive_threshold = 0.02
+    cy.use_denoising = True
+    cy.denoiser = 'OPENIMAGEDENOISE'
+    cy.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
+    cy.denoising_prefilter = 'ACCURATE'
+    cy.max_bounces = 8
+    cy.diffuse_bounces = 3
+    cy.glossy_bounces = 3
+    cy.transmission_bounces = 2
+    cy.volume_bounces = 1
+    cy.transparent_max_bounces = 4
+    cy.sample_clamp_indirect = INDIRECT_CLAMP
+    cy.caustics_reflective = False
+    cy.caustics_refractive = False
+    cy.use_light_tree = True
+    scn.render.image_settings.file_format = 'PNG'
+    scn.render.image_settings.color_mode = 'RGB'
+    scn.render.image_settings.color_depth = '8'
+    scn.render.film_transparent = False
+    scn.render.use_persistent_data = False
+
+
+# ---------------------------------------------------------------- main
+def arg(name, default=None):
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    if name in argv:
+        i = argv.index(name)
+        if i + 1 < len(argv):
+            return argv[i + 1]
+    return default
+
+
+def main():
+    osm_path = arg('--osm', 'data/osm_900m.json')
+    dem_dir = arg('--dem', 'data/dem')
+    tex_dir = arg('--tex', 'data/tex')
+    out = arg('--out', '/tmp/cart51.blend')
+    radius = float(arg('--radius', 900))
+    global SAMPLES
+    SAMPLES = int(arg('--samples', SAMPLES))
+
+    clear_scene()
+    scn = bpy.context.scene
+    data = O.load_osm(osm_path)
+    dem = O.DEM(dem_dir)
+    mats = build_materials(tex_dir)
+    index = SegIndex()
+
+    build_terrain(dem, mats)
+    roads_obj, road_quads = build_roads(data['roads'], dem, mats, index)
+    walk_obj, walk_quads = build_sidewalks(data['roads'], dem, mats, index)
+    city, bstats = build_buildings(data['buildings'], dem, mats, index, radius)
+    veg, tree_count = build_vegetation(data, dem, mats, index, radius)
+    lamps, lamp_count, light_count = build_lamps(data['roads'], dem, mats, index)
+    cars, car_count = build_cars(data['roads'], dem, mats, index)
+    build_ring_and_route(data['roads'], dem, mats)
+    setup_world(scn)
+    setup_sun(scn)
+    cam, cam_info = setup_camera(scn, dem)
+    setup_color(scn)
+    setup_compositor(scn)
+    setup_cycles(scn)
+
+    bpy.ops.wm.save_as_mainfile(filepath=out)
+    import json as _json
+    stats = {'osm_buildings': len(data['buildings']), 'roads': len(data['roads']),
+             'road_quads': road_quads, 'sidewalk_quads': walk_quads,
+             'trees': tree_count, 'lamps': lamp_count, 'lights': light_count,
+             'cars': car_count, 'objects': len(bpy.data.objects),
+             'materials': len(bpy.data.materials), 'samples': SAMPLES,
+             'camera': cam_info}
+    stats.update(bstats)
+    print('STATS ' + _json.dumps(stats))
+
+
+if __name__ == '__main__':
+    main()
