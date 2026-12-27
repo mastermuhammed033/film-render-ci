@@ -52,7 +52,7 @@ jobs:
           key: blender-${{ inputs.blender_version }}-linux-x64
 
       - name: Install Blender
-        run: ./scripts/install_blender.sh "${{ inputs.blender_version }}" > /tmp/blender-install.log 2>&1
+        run: bash scripts/install_blender.sh "${{ inputs.blender_version }}" > /tmp/blender-install.log 2>&1
 
       - name: Render frames ${{ matrix.start }}-${{ matrix.end }}
         env:
