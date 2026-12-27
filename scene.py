@@ -452,7 +452,8 @@ for m in bpy.data.materials:
             print("PROBE glassmat", m.name)
 
 # ---------------------------------------------------------------- the cab
-cab_plan = INTER - SIDE * 4.7 + AXIS * 0.0
+POOL_C = INTER - SIDE * 4.7
+cab_plan = POOL_C - AXIS * 4.0
 cab = None
 cabpath = find_glb("checker")
 if cabpath:
@@ -584,6 +585,7 @@ if cab:
                 b.inputs["Base Color"].default_value = (*TAXI, 1)
                 b.inputs["Metallic"].default_value = 0.15
                 b.inputs["Roughness"].default_value = 0.35
+                b.inputs["Specular IOR Level"].default_value = 0.3
                 b.inputs["Specular IOR Level"].default_value = 0.35
                 # one belt only: the stripe mesh on each flank carries the checker
                 kind = "taxi-body"
@@ -657,7 +659,7 @@ if cab:
     fd2.shape = "RECTANGLE"
     fd2.size = 2.0
     fd2.size_y = 1.4
-    fd2.energy = 45.0
+    fd2.energy = 65.0
     fd2.color = (0.078, 0.098, 0.140)   # #4a5568 linear
     fo2 = bpy.data.objects.new("fill", fd2)
     bpy.context.collection.objects.link(fo2)
@@ -1211,7 +1213,7 @@ _dz = next((o for o in _rl.outputs if o.name in ("Depth", "Z", "Mist")), _rl.out
 print("PROBE depth socket", _dz.name)
 ct.links.new(_dz, _dep.inputs[0])
 _dep.inputs[1].default_value = 60.0
-_dep.inputs[2].default_value = 220.0
+_dep.inputs[2].default_value = 400.0
 _dep.inputs[3].default_value = 0.0
 _dep.inputs[4].default_value = 0.96
 _fog = ct.nodes.new("CompositorNodeMixRGB")
