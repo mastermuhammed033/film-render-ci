@@ -20,7 +20,7 @@ SEED = int(arg("--seed", "7"))
 FRAME = int(arg("--frame", "1"))
 TOP = "--top" in argv
 SKY_ROT = float(arg("--skyrot", "0"))
-SUN_E = float(arg("--sun", "0.08"))
+SUN_E = float(arg("--sun", "0.06"))
 SUN_EL = float(arg("--sunel", "35"))
 SKYDARK = float(arg("--skydark", "0.11"))
 ASPH = float(arg("--asph", "0.45"))
@@ -241,6 +241,7 @@ def asphalt_material():
     l.new(lw.outputs["Facing"], fmix.inputs[0])
     l.new(fmix.outputs[2], bsdf.inputs["Roughness"])
 
+    bsdf.inputs["Specular IOR Level"].default_value = 0.3
     if os.path.exists(albedo):
         bump = n.new("ShaderNodeBump")
         bump.inputs["Strength"].default_value = 0.60
@@ -569,32 +570,48 @@ if cab:
                 b.inputs["Metallic"].default_value = 0.15
                 b.inputs["Roughness"].default_value = 0.50
                 b.inputs["Specular IOR Level"].default_value = 0.35
-                # procedural checker beltline: the one detail that says "Checker cab"
+                # beltline: one thin strip (~12 cm) at mid-height, from the front
+                # door to the rear door, 12 checks over that span in 2 rows
                 _n = m.node_tree.nodes
                 _l = m.node_tree.links
                 _gen = _n.new("ShaderNodeTexCoord")
                 _sep = _n.new("ShaderNodeSeparateXYZ")
                 _l.new(_gen.outputs["Generated"], _sep.inputs[0])
-                _band = _n.new("ShaderNodeValToRGB")
-                _band.color_ramp.elements[0].position = 0.30
-                _band.color_ramp.elements[0].color = (0, 0, 0, 1)
-                _band.color_ramp.elements[1].position = 0.34
-                _band.color_ramp.elements[1].color = (1, 1, 1, 1)
-                _band.color_ramp.elements.new(0.62).color = (1, 1, 1, 1)
-                _band.color_ramp.elements.new(0.68).color = (0, 0, 0, 1)
-                _l.new(_sep.outputs["Z"], _band.inputs["Fac"])
-                # checkers sized in the cab's own generated box: 24 along the body,
-                # 50 up the height, so the beltline band holds exactly two rows
-                _sxy = _n.new("ShaderNodeSeparateXYZ")
-                _l.new(_gen.outputs["Generated"], _sxy.inputs[0])
+                _v = _n.new("ShaderNodeMath")
+                _v.operation = "SUBTRACT"
+                _v.inputs[1].default_value = 0.5
+                _l.new(_sep.outputs["Z"], _v.inputs[0])
+                _va = _n.new("ShaderNodeMath")
+                _va.operation = "ABSOLUTE"
+                _l.new(_v.outputs[0], _va.inputs[0])
+                _zband = _n.new("ShaderNodeMath")
+                _zband.operation = "LESS_THAN"
+                _zband.inputs[1].default_value = 0.04
+                _l.new(_va.outputs[0], _zband.inputs[0])
+                _xa = _n.new("ShaderNodeMath")
+                _xa.operation = "GREATER_THAN"
+                _xa.inputs[1].default_value = 0.22
+                _l.new(_sep.outputs["X"], _xa.inputs[0])
+                _xb = _n.new("ShaderNodeMath")
+                _xb.operation = "LESS_THAN"
+                _xb.inputs[1].default_value = 0.78
+                _l.new(_sep.outputs["X"], _xb.inputs[0])
+                _xband = _n.new("ShaderNodeMath")
+                _xband.operation = "MULTIPLY"
+                _l.new(_xa.outputs[0], _xband.inputs[0])
+                _l.new(_xb.outputs[0], _xband.inputs[1])
+                _mask = _n.new("ShaderNodeMath")
+                _mask.operation = "MULTIPLY"
+                _l.new(_zband.outputs[0], _mask.inputs[0])
+                _l.new(_xband.outputs[0], _mask.inputs[1])
                 _mx = _n.new("ShaderNodeMath")
                 _mx.operation = "MULTIPLY"
-                _mx.inputs[1].default_value = 24.0
-                _l.new(_sxy.outputs["X"], _mx.inputs[0])
+                _mx.inputs[1].default_value = 21.4      # 12 checks over the 0.56 span
+                _l.new(_sep.outputs["X"], _mx.inputs[0])
                 _mz = _n.new("ShaderNodeMath")
                 _mz.operation = "MULTIPLY"
-                _mz.inputs[1].default_value = 50.0
-                _l.new(_sxy.outputs["Z"], _mz.inputs[0])
+                _mz.inputs[1].default_value = 25.0      # 2 rows over the 0.08 band
+                _l.new(_sep.outputs["Z"], _mz.inputs[0])
                 _cmb = _n.new("ShaderNodeCombineXYZ")
                 _l.new(_mx.outputs[0], _cmb.inputs["X"])
                 _l.new(_mz.outputs[0], _cmb.inputs["Z"])
@@ -605,7 +622,7 @@ if cab:
                 _l.new(_cmb.outputs[0], _chk.inputs["Vector"])
                 _mix = _n.new("ShaderNodeMix")
                 _mix.data_type = "RGBA"
-                _l.new(_band.outputs["Color"], _mix.inputs[0])
+                _l.new(_mask.outputs[0], _mix.inputs[0])
                 _mix.inputs[6].default_value = (*TAXI, 1)
                 _l.new(_chk.outputs["Color"], _mix.inputs[7])
                 _l.new(_mix.outputs[2], b.inputs["Base Color"])
@@ -848,29 +865,29 @@ def setup_house_material(m):
         b.inputs["Specular IOR Level"].default_value = 1.0
         b.inputs["IOR"].default_value = 1.45
         co = tex_coord(n, l)
-        w1 = n.new("ShaderNodeTexWave")
-        w1.wave_type = "BANDS"
-        w1.bands_direction = "X"
-        w1.inputs["Scale"].default_value = 1.7
-        l.new(co, w1.inputs["Vector"])
-        w2 = n.new("ShaderNodeTexWave")
-        w2.wave_type = "BANDS"
-        w2.bands_direction = "Z"
-        w2.inputs["Scale"].default_value = 1.7
-        l.new(co, w2.inputs["Vector"])
-        mulw = n.new("ShaderNodeMath")
-        mulw.operation = "MULTIPLY"
-        l.new(w1.outputs["Fac"], mulw.inputs[0])
-        l.new(w2.outputs["Fac"], mulw.inputs[1])
-        bar = n.new("ShaderNodeValToRGB")
-        bar.color_ramp.elements[0].position = 0.44
-        bar.color_ramp.elements[0].color = (0, 0, 0, 1)
-        bar.color_ramp.elements[1].position = 0.54
-        bar.color_ramp.elements[1].color = (1, 1, 1, 1)
-        l.new(mulw.outputs[0], bar.inputs["Fac"])
+        sep = n.new("ShaderNodeSeparateXYZ")
+        l.new(co, sep.inputs[0])
+
+        def _bar(axis, half, thickness):
+            sub = n.new("ShaderNodeMath")
+            sub.operation = "SUBTRACT"
+            sub.inputs[1].default_value = half
+            l.new(sep.outputs[axis], sub.inputs[0])
+            ab = n.new("ShaderNodeMath")
+            ab.operation = "ABSOLUTE"
+            l.new(sub.outputs[0], ab.inputs[0])
+            lt = n.new("ShaderNodeMath")
+            lt.operation = "LESS_THAN"
+            lt.inputs[1].default_value = thickness
+            l.new(ab.outputs[0], lt.inputs[0])
+            return lt
+        bar = n.new("ShaderNodeMath")
+        bar.operation = "MAXIMUM"
+        l.new(_bar("X", 0.5, 0.015).outputs[0], bar.inputs[0])
+        l.new(_bar("Z", 0.5, 0.010).outputs[0], bar.inputs[1])
         mixc = n.new("ShaderNodeMix")
         mixc.data_type = "RGBA"
-        l.new(bar.outputs["Color"], mixc.inputs[0])
+        l.new(bar.outputs[0], mixc.inputs[0])
         mixc.inputs[6].default_value = (*hexc("0B0D10"), 1)
         mixc.inputs[7].default_value = (*hexc("D8D2C4"), 1)
         l.new(mixc.outputs[2], b.inputs["Base Color"])
@@ -949,6 +966,18 @@ for m in list(bpy.data.materials):
     if any(k in low for k in ("wall", "roof")):
         add_grunge_and_bevel(m)
         print("PROBE realism", m.name)
+    if "wall" in low:
+        _n, _l, _b = nodes_of(m)
+        for _nd in [x for x in _n if x.type == "MAPPING"]:
+            _n.remove(_nd)
+        _img = next((x for x in _n if x.type == "TEX_IMAGE"), None)
+        if _img is not None and _b is not None:
+            _hs = _n.new("ShaderNodeHueSaturation")
+            _hs.inputs["Value"].default_value = float(arg("--wallgain", "1.6"))
+            _l.new(_img.outputs["Color"], _hs.inputs["Color"])
+            _l.new(_hs.outputs["Color"], _b.inputs["Base Color"])
+            print("PROBE walltex", m.name, _img.image.name if _img.image else "none",
+                  "gain", arg("--wallgain", "1.6"))
     if "roof" in low:
         # roofs read too dark against the facade target: lift the albedo, not the light
         _n, _l, _b = nodes_of(m)
@@ -959,6 +988,22 @@ for m in list(bpy.data.materials):
             _l.new(_src, _hs.inputs["Color"])
             _l.new(_hs.outputs["Color"], _b.inputs["Base Color"])
             print("PROBE roofgain", m.name, arg("--roofgain", "4.0"))
+
+# ---------------------------------------------------------------- UV probe
+if house_roots:
+    _w = None
+    for _ob in [house_roots[0]] + list(house_roots[0].children_recursive):
+        if _ob.type != "MESH" or not _ob.data.uv_layers:
+            continue
+        if any(sl.material and "wall" in sl.material.name.lower() for sl in _ob.material_slots):
+            _w = _ob
+            break
+    if _w is not None:
+        _uv = _w.data.uv_layers[0].data
+        _us = [d.uv[0] for d in _uv]
+        _vs = [d.uv[1] for d in _uv]
+        print("PROBE uvm wall %s min(%.3f,%.3f) max(%.3f,%.3f)" % (
+            _w.name, min(_us), min(_vs), max(_us), max(_vs)))
 
 # ---------------------------------------------------------------- texture probe
 def _img_of(matname):
