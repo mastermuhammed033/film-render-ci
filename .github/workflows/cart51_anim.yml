@@ -1,0 +1,118 @@
+name: cart51-anim
+
+# The card move: one slow push-in over 120 frames at 24 fps, rendered as 20
+# shards of 6 frames on CPU runners, then assembled with ffmpeg.
+
+on:
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: Number of parallel shards
+        default: '20'
+      samples:
+        description: Cycles samples
+        default: '24'
+      tag:
+        description: Output tag
+        default: 'move'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Blender tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2.3-linux-x64.tar.xz
+          key: blender-4.2.3-linux-x64
+      - name: Install Blender 4.2.3
+        run: bash cart51/scripts/install_blender.sh 4.2.3
+      - name: Build the animated scene
+        run: |
+          set -o pipefail
+          blender -b --python cart51/scripts/cart_build.py -- \
+            --osm cart51/data/osm_900m.json --dem cart51/data/dem \
+            --tex cart51/data/tex --out /tmp/cart51_anim.blend \
+            --radius 900 --samples "${{ inputs.samples || '24' }}" --anim 1 2>&1 | tee /tmp/build.log
+          grep -E '^STATS' /tmp/build.log || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scene
+          path: /tmp/cart51_anim.blend
+          retention-days: 3
+
+  frames:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Blender tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-4.2.3-linux-x64.tar.xz
+          key: blender-4.2.3-linux-x64
+      - name: Install Blender 4.2.3
+        run: bash cart51/scripts/install_blender.sh 4.2.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: scene
+          path: /tmp
+      - name: Render this shard
+        run: |
+          set -euo pipefail
+          START=$(( ${{ matrix.shard }} * 6 + 1 ))
+          END=$(( START + 5 ))
+          blender -b /tmp/cart51_anim.blend --python cart51/scripts/render_anim.py -- \
+            --out /tmp/frames --start "$START" --end "$END" \
+            --samples "${{ inputs.samples || '24' }}" 2>&1 | tee /tmp/anim.log
+          grep -E 'ANIM_REPORT' /tmp/anim.log || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.shard }}
+          path: /tmp/frames
+          retention-days: 3
+
+  assemble:
+    needs: frames
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: /tmp/all
+          merge-multiple: true
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Encode the move
+        run: |
+          set -euo pipefail
+          mkdir -p cart51/renders/move
+          cp /tmp/all/frame_*.png cart51/renders/move/
+          ffmpeg -y -framerate 24 -i cart51/renders/move/frame_%04d.png \
+            -c:v libx264 -pix_fmt yuv420p -crf 16 -preset slow \
+            cart51/renders/cart51_${{ inputs.tag || 'move' }}.mp4
+          cp cart51/renders/move/frame_0120.png cart51/renders/last_frame_${{ inputs.tag || 'move' }}.png
+          ls -la cart51/renders
+      - name: Publish in this repository
+        continue-on-error: true
+        run: |
+          git config user.name "cart51"
+          git config user.email "cart51@users.noreply.github.com"
+          git add -f cart51/renders
+          if git diff --cached --quiet; then echo "nothing new"; else
+            git commit -m "cart51: card move (${{ github.run_id }})"
+            git push
+          fi

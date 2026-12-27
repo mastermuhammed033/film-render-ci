@@ -40,15 +40,15 @@ SUN_ANGLE_DEG = 7.0
 SUN_ELEV_DEG = 18.0
 SUN_AZIM_DEG = 312.0
 LAMP_K = 2800
-LAMP_W = 24000.0
+LAMP_W = 11000.0
 LAMP_RADIUS = 0.45
-LIT_FRACTION = 0.22
+LIT_FRACTION = 0.28
 WIN_K_RANGE = (2700, 3500)
-WIN_STRENGTH_RANGE = (2.2, 4.0)
-EXPOSURE = 0.50
-GLARE_THRESHOLD = 2.0
+WIN_STRENGTH_RANGE = (3.2, 6.0)
+EXPOSURE = 0.78
+GLARE_THRESHOLD = 6.5
 GLARE_MIX = -0.62
-GLARE_SIZE = 8
+GLARE_SIZE = 6
 DISPERSION = 0.005
 VIGNETTE = 0.20
 VOLUME_DENSITY = 0.00015
@@ -59,6 +59,8 @@ RING_PIXEL = (750.0, 412.0)
 FOV_V_DEG = 32.0
 CAM_HORIZ = 305.8
 CAM_HEIGHT = 308.0
+ANIM_FRAMES = 120
+ANIM_PULLBACK = 1.45
 AERIAL_BBOX = (-122.4672, 37.7807, -122.4468, 37.7969)  # lon_min, lat_min, lon_max, lat_max
 TERRAIN_STEP = 8.0
 TERRAIN_HALF = 950.0
@@ -308,12 +310,14 @@ def build_materials(tex_dir):
     bsdf.inputs['Roughness'].default_value = 0.95
     mats['grass'] = m
 
-    gm = aerial_material('ground_aerial', tex_dir, (0.52, 0.55, 0.64),
-                         {'sat': 0.50, 'value': 0.60, 'rough': 0.70, 'spec': 0.30})
+    gm = aerial_material('ground_aerial', tex_dir, (0.58, 0.60, 0.68),
+                         {'sat': 0.75, 'value': 0.72, 'rough': 0.78, 'spec': 0.10,
+                          'mottle': 0.55})
     if gm is not None:
         mats['ground_aerial'] = gm
-    rm = aerial_material('roof_aerial', tex_dir, (0.58, 0.58, 0.66),
-                         {'sat': 0.42, 'value': 0.64, 'rough': 0.90, 'spec': 0.08})
+    rm = aerial_material('roof_aerial', tex_dir, (0.26, 0.26, 0.30),
+                         {'sat': 0.50, 'value': 0.45, 'rough': 0.96, 'spec': 0.00,
+                          'mottle': 0.40})
     if rm is not None:
         mats['roof_aerial'] = rm
     mats['gold'] = _emission('gold', (1.0, 0.72, 0.28), 0.16)
@@ -358,7 +362,30 @@ def aerial_material(name, tex_dir, tint, night):
     hsv.inputs['Value'].default_value = night.get('value', 0.55)
     hsv.inputs['Hue'].default_value = 0.56
     nt.links.new(mix.outputs['Color'], hsv.inputs['Color'])
-    nt.links.new(hsv.outputs['Color'], bsdf.inputs['Base Color'])
+    mottle = night.get('mottle', 0.0)
+    if mottle > 0.0:
+        noise = nt.nodes.new('ShaderNodeTexNoise')
+        noise.location = (-160, -320)
+        noise.inputs['Scale'].default_value = 0.021
+        noise.inputs['Detail'].default_value = 9.0
+        noise.inputs['Roughness'].default_value = 0.62
+        nt.links.new(coord.outputs['Object'], noise.inputs['Vector'])
+        ramp = nt.nodes.new('ShaderNodeValToRGB')
+        ramp.location = (-380, -320)
+        ramp.color_ramp.elements[0].position = 0.34
+        ramp.color_ramp.elements[0].color = (0.42, 0.42, 0.44, 1)
+        ramp.color_ramp.elements[1].position = 0.70
+        ramp.color_ramp.elements[1].color = (1.05, 1.04, 1.02, 1)
+        nt.links.new(noise.outputs['Fac'], ramp.inputs['Fac'])
+        mot = nt.nodes.new('ShaderNodeMixRGB')
+        mot.location = (-40, -240)
+        mot.blend_type = 'MULTIPLY'
+        mot.inputs['Fac'].default_value = mottle
+        nt.links.new(hsv.outputs['Color'], mot.inputs['Color1'])
+        nt.links.new(ramp.outputs['Color'], mot.inputs['Color2'])
+        nt.links.new(mot.outputs['Color'], bsdf.inputs['Base Color'])
+    else:
+        nt.links.new(hsv.outputs['Color'], bsdf.inputs['Base Color'])
     bsdf.inputs['Roughness'].default_value = night.get('rough', 0.8)
     bsdf.inputs['Specular IOR Level'].default_value = night.get('spec', 0.2)
     return m
@@ -641,38 +668,38 @@ def build_buildings(buildings, dem, mats, index, radius, rng_seed=1969):
                     half = win_w * 0.5
                     off = 0.055
                     z0, z1 = zc - win_h * 0.5, zc + win_h * 0.5
-                    deep = off - 0.13
                     c0 = (wcx - ux * half + nx * off, wcy - uy * half + ny * off)
                     c1 = (wcx + ux * half + nx * off, wcy + uy * half + ny * off)
-                    g0 = (wcx - ux * half + nx * deep, wcy - uy * half + ny * deep)
-                    g1 = (wcx + ux * half + nx * deep, wcy + uy * half + ny * deep)
                     if rng.random() < LIT_FRACTION:
                         mat = MI['lit_%d' % (1 + rng.randrange(4))]
                         lit += 1
                     else:
                         mat = MI['glass_dark']
                         dark += 1
-                    _add_face(bm, [(g0[0], g0[1], z0), (g1[0], g1[1], z0),
-                                   (g1[0], g1[1], z1), (g0[0], g0[1], z1)],
+                    _add_face(bm, [(c0[0], c0[1], z0), (c1[0], c1[1], z0),
+                                   (c1[0], c1[1], z1), (c0[0], c0[1], z1)],
                               mat, (nx, ny, 0))
-                    _add_face(bm, [(c0[0], c0[1], z0), (c0[0], c0[1], z1),
-                                   (g0[0], g0[1], z1), (g0[0], g0[1], z0)],
-                              wall_mat, (ux, uy, 0))
-                    _add_face(bm, [(c1[0], c1[1], z0), (g1[0], g1[1], z0),
-                                   (g1[0], g1[1], z1), (c1[0], c1[1], z1)],
-                              wall_mat, (-ux, -uy, 0))
-                    _add_face(bm, [(c0[0], c0[1], z1), (c1[0], c1[1], z1),
-                                   (g1[0], g1[1], z1), (g0[0], g0[1], z1)],
-                              wall_mat, (0, 0, -1))
-                    _add_face(bm, [(c0[0], c0[1], z0), (g0[0], g0[1], z0),
-                                   (g1[0], g1[1], z0), (c1[0], c1[1], z0)],
-                              wall_mat, (0, 0, 1))
-                    sx0 = (wcx - ux * (half + 0.09) + nx * (off + 0.06),
-                           wcy - uy * (half + 0.09) + ny * (off + 0.06))
-                    sx1 = (wcx + ux * (half + 0.09) + nx * (off + 0.06),
-                           wcy + uy * (half + 0.09) + ny * (off + 0.06))
-                    _add_face(bm, [(c0[0], c0[1], z0 - 0.07), (c1[0], c1[1], z0 - 0.07),
-                                   (sx1[0], sx1[1], z0 - 0.02), (sx0[0], sx0[1], z0 - 0.02)],
+                    fr = off + 0.05
+                    t = 0.07
+                    fx0 = (wcx - ux * (half + t) + nx * fr, wcy - uy * (half + t) + ny * fr)
+                    fx1 = (wcx + ux * (half + t) + nx * fr, wcy + uy * (half + t) + ny * fr)
+                    fz0, fz1 = z0 - t, z1 + t
+                    for quad, want in (
+                            ([(c0[0], c0[1], z1), (c1[0], c1[1], z1),
+                              (fx1[0], fx1[1], fz1), (fx0[0], fx0[1], fz1)], (0, 0, -1)),
+                            ([(c0[0], c0[1], z0), (fx0[0], fx0[1], fz0),
+                              (fx1[0], fx1[1], fz0), (c1[0], c1[1], z0)], (0, 0, 1)),
+                            ([(c0[0], c0[1], z0), (c0[0], c0[1], z1),
+                              (fx0[0], fx0[1], fz1), (fx0[0], fx0[1], fz0)], (ux, uy, 0)),
+                            ([(c1[0], c1[1], z0), (fx1[0], fx1[1], fz0),
+                              (fx1[0], fx1[1], fz1), (c1[0], c1[1], z1)], (-ux, -uy, 0))):
+                        _add_face(bm, quad, wall_mat, want)
+                    sx0 = (wcx - ux * (half + 0.10) + nx * (off + 0.08),
+                           wcy - uy * (half + 0.10) + ny * (off + 0.08))
+                    sx1 = (wcx + ux * (half + 0.10) + nx * (off + 0.08),
+                           wcy + uy * (half + 0.10) + ny * (off + 0.08))
+                    _add_face(bm, [(fx0[0], fx0[1], fz0), (fx1[0], fx1[1], fz0),
+                                   (sx1[0], sx1[1], z0 - 0.11), (sx0[0], sx0[1], z0 - 0.11)],
                               wall_mat, (0, 0, 1))
         box = _obb(pts)
         ux, uy = box['u']
@@ -855,6 +882,32 @@ def build_vegetation(data, dem, mats, index, radius):
                     continue
                 _conifer(bm, px, py, dem.sample(px, py), rng.uniform(10, 19), rng)
                 count += 1
+    # Presidio edge north of Washington St: OSM carries almost no tree nodes here,
+    # so the ground reads as a bare pale slab. Fill unbuilt land with trees.
+    cells = set()
+    for b in data['buildings']:
+        bx = [q[0] for q in b['pts']]
+        by = [q[1] for q in b['pts']]
+        for gx in _frange(min(bx) - 4.0, max(bx) + 4.0, 8.0):
+            for gy in _frange(min(by) - 4.0, max(by) + 4.0, 8.0):
+                cells.add((int(gx // 8), int(gy // 8)))
+    rxf, ryf = O.RING_XY
+    fill = 0
+    for gx in _frange(rxf - radius, rxf + radius, 13.0):
+        for gy in _frange(ryf + 22.0, ryf + radius, 13.0):
+            if math.hypot(gx - rxf, gy - ryf) > radius * 0.92:
+                continue
+            px = gx + rng.uniform(-5.0, 5.0)
+            py = gy + rng.uniform(-5.0, 5.0)
+            if (int(px // 8), int(py // 8)) in cells:
+                continue
+            if index.clearance((px, py)) < 3.0:
+                continue
+            if rng.random() > 0.62:
+                continue
+            _conifer(bm, px, py, dem.sample(px, py), rng.uniform(11, 20), rng)
+            fill += 1
+    count += fill
     me = bpy.data.meshes.new('vegetation')
     bm.to_mesh(me)
     bm.free()
@@ -950,16 +1003,15 @@ def build_lamps(roads, dem, mats, index):
         _cyl(bm, px, py, z, 0.105, pole_h, MI['pole'], 6)
         fx, fy = px + dx * rng.uniform(1.1, 1.8), py + dy * rng.uniform(1.1, 1.8)
         _beam(bm, (px, py, top - 0.05), (fx, fy, top + 0.12), 0.045, MI['pole'])
-        _box(bm, fx, fy, top + 0.06, 0.58, 0.28, 0.12, MI['glow'])
-        _box(bm, fx, fy, top + 0.16, 0.66, 0.32, 0.09, MI['pole'])
+        _box(bm, fx, fy, top + 0.12, 0.60, 0.30, 0.10, MI['pole'])
         dead = rng.random() < 0.14
         if idx < MAX_LIGHTS and not dead:
             kelvin = rng.uniform(1800.0, 2900.0)
             lamp = bpy.data.lights.new('lamp_%d' % idx, type='SPOT')
             lamp.energy = LAMP_W * rng.uniform(0.6, 1.4)
             lamp.color = blackbody_rgb(kelvin)
-            lamp.spot_size = math.radians(rng.uniform(62, 84))
-            lamp.spot_blend = 0.45
+            lamp.spot_size = math.radians(rng.uniform(80, 102))
+            lamp.spot_blend = 0.82
             lamp.shadow_soft_size = rng.uniform(0.18, 0.34)
             ob = bpy.data.objects.new('lamp_%d' % idx, lamp)
             ob.location = (fx, fy, top - 0.02)
@@ -1157,7 +1209,7 @@ def setup_sun(scn):
     bo.rotation_euler = (math.pi, 0, 0)
     bpy.context.collection.objects.link(bo)
     glow = bpy.data.lights.new('skyglow', type='SUN')
-    glow.energy = 0.70
+    glow.energy = 0.88
     glow.angle = math.radians(35)
     glow.color = (0.86, 0.90, 1.0)
     g = bpy.data.objects.new('skyglow', glow)
@@ -1200,6 +1252,26 @@ def setup_camera(scn, dem):
     px, py = pixel(sx, sy)
     cam_data.shift_x, cam_data.shift_y = sx, sy
     bpy.context.view_layer.update()
+    if arg('--anim', '0') == '1':
+        # slow push-in: frame 1 is 1.45x further out, frame 120 is the card framing
+        end_pos, end_rot = pos.copy(), cam.rotation_euler.copy()
+        start_pos = target + (pos - target) * ANIM_PULLBACK
+        cam.location = start_pos
+        cam.rotation_euler = (target - start_pos).to_track_quat('-Z', 'Y').to_euler()
+        cam.keyframe_insert('location', frame=1)
+        cam.keyframe_insert('rotation_euler', frame=1)
+        cam.location = end_pos
+        cam.rotation_euler = end_rot
+        cam.keyframe_insert('location', frame=ANIM_FRAMES)
+        cam.keyframe_insert('rotation_euler', frame=ANIM_FRAMES)
+        if cam.animation_data and cam.animation_data.action:
+            for fc in cam.animation_data.action.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = 'BEZIER'
+                    kp.easing = 'EASE_IN_OUT'
+        scn.frame_start = 1
+        scn.frame_end = ANIM_FRAMES
+        scn.frame_set(ANIM_FRAMES)
     info = {'camera_location': [round(v, 2) for v in cam.location],
             'lens_mm': round(cam_data.lens, 2),
             'shift_x': round(sx, 5), 'shift_y': round(sy, 5),
