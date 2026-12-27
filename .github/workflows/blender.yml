@@ -1,0 +1,124 @@
+name: blender
+
+# Headless Blender frame render on GitHub-hosted runners.
+# Inputs are pulled at run time; nothing about the scene lives in this repository.
+# Renderer output is redirected to files. Only timings and counts are printed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_frame:
+        description: First frame
+        required: true
+        default: "1"
+      end_frame:
+        description: Last frame
+        required: true
+        default: "10"
+      chunk_size:
+        description: Frames per matrix job
+        default: "10"
+      max_jobs:
+        description: Maximum matrix jobs
+        default: "20"
+      scene_url:
+        description: Direct private URL of the .blend (blank = use SCENE_URL secret)
+        default: ""
+      dest:
+        description: Destination label, e.g. private-release/shot01
+        required: true
+      blender_version:
+        description: Blender release
+        default: "4.2.3"
+      output_pattern:
+        description: Blender output pattern inside the runner
+        default: "/tmp/out/frame_####"
+      extra_args:
+        description: Extra arguments passed to blender
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blender-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: split
+        run: |
+          python3 scripts/split_range.py \
+            --start "${{ inputs.start_frame }}" \
+            --end "${{ inputs.end_frame }}" \
+            --chunk "${{ inputs.chunk_size }}" \
+            --max-jobs "${{ inputs.max_jobs }}"
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Blender tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-${{ inputs.blender_version }}-linux-x64.tar.xz
+          key: blender-${{ inputs.blender_version }}-linux-x64
+
+      - name: Install Blender
+        run: ./scripts/install_blender.sh "${{ inputs.blender_version }}" > /tmp/blender-install.log 2>&1
+
+      - name: Fetch scene
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          SCENE_URL_SECRET: ${{ secrets.SCENE_URL }}
+          SCENE_TOKEN: ${{ secrets.SCENE_TOKEN }}
+          REQUESTED_URL: ${{ inputs.scene_url }}
+        run: |
+          set -euo pipefail
+          url="${REQUESTED_URL:-$SCENE_URL_SECRET}"
+          [ -n "$url" ] || { echo "no scene source configured" >&2; exit 1; }
+          curl -fsSL --retry 3 -H "Authorization: Bearer ${SCENE_TOKEN:-$PRIVATE_REPO_TOKEN}" "$url" -o /tmp/scene.blend
+          echo "scene bytes: $(stat -c%s /tmp/scene.blend)"
+
+      - name: Render frames ${{ matrix.start }}-${{ matrix.end }}
+        env:
+          OUT_PATTERN: ${{ inputs.output_pattern }}
+          EXTRA_ARGS: ${{ inputs.extra_args }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/out
+          start=$(date +%s.%N)
+          blender -b /tmp/scene.blend -o "$OUT_PATTERN" \
+            -s "${{ matrix.start }}" -e "${{ matrix.end }}" -a $EXTRA_ARGS > /tmp/render.log 2>&1 || {
+              echo "renderer exited non-zero" >&2; tail -c 4000 /tmp/render.log >&2; exit 1; }
+          end=$(date +%s.%N)
+          spf=$(python3 -c "print(f'{($end-$start)/${{ matrix.count }}:.2f}')")
+          echo "TIMING job=${{ matrix.index }} frames=${{ matrix.count }} wall_s=$(python3 -c "print(f'{$end-$start:.2f}')") sec_per_frame=$spf"
+          echo "frames written: $(ls /tmp/out | wc -l)"
+
+      - name: Hand off frames to private storage
+        env:
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+        run: |
+          if [ -n "${RCLONE_CONF_B64:-}" ]; then
+            ./scripts/upload.sh /tmp/out "${{ inputs.dest }}"
+          else
+            echo "no private destination configured; frames stay in the runner and are discarded"
+            echo "frames discarded: $(ls /tmp/out | wc -l)"
+          fi
+
+      - name: Clean up
+        if: always()
+        run: rm -rf /tmp/out /tmp/scene.blend /tmp/render.log /tmp/blender-install.log
