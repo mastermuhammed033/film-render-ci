@@ -45,6 +45,9 @@ jobs:
       - name: Install Blender 4.2.3
         run: bash cart51/scripts/install_blender.sh 4.2.3
 
+      - name: Typography toolchain
+        run: python3 -m pip install --quiet pillow
+
       - name: Build the scene
         run: |
           set -o pipefail
@@ -64,7 +67,21 @@ jobs:
             --out cart51/renders \
             --tag "${{ inputs.tag || 'v1' }}" \
             --samples "${{ inputs.samples || '24' }}" 2>&1 | tee /tmp/render.log
-          grep -E 'RENDER_REPORT' /tmp/render.log || true
+          grep -E 'RENDER_REPORT|OVERLAY' /tmp/render.log || true
+
+      - name: Card typography and tonal report
+        run: |
+          set -euo pipefail
+          python3 cart51/scripts/make_overlay.py --width 1440 --height 810 \
+            --m-per-px 0.3072 --out cart51/renders/overlay_${{ inputs.tag || 'v1' }}.png
+          python3 cart51/scripts/composite_overlay.py \
+            cart51/renders/still_${{ inputs.tag || 'v1' }}_1440x810.png \
+            cart51/renders/overlay_${{ inputs.tag || 'v1' }}.png \
+            cart51/renders/card_${{ inputs.tag || 'v1' }}_1440x810.png
+          python3 cart51/scripts/image_stats.py \
+            cart51/renders/still_${{ inputs.tag || 'v1' }}_1440x810.png \
+            cart51/renders/card_${{ inputs.tag || 'v1' }}_1440x810.png \
+            cart51/renders/crop3x_${{ inputs.tag || 'v1' }}.png
           ls -la cart51/renders
 
       - name: Publish the renders in this repository

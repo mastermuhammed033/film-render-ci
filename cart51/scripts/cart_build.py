@@ -28,7 +28,7 @@ SUN_ANGLE_DEG = 7.0
 SUN_ELEV_DEG = 18.0
 SUN_AZIM_DEG = 312.0
 LAMP_K = 2800
-LAMP_W = 15000.0
+LAMP_W = 9000.0
 LAMP_RADIUS = 0.45
 LIT_FRACTION = 0.22
 WIN_K_RANGE = (2700, 3500)
@@ -213,10 +213,22 @@ def build_materials(tex_dir):
     m = bpy.data.materials.new('roof_tar')
     _textured(m, tex_dir, 'asphalt_02', 0.55, tint=(1.05, 1.05, 1.10),
               normal_strength=0.6)
+    nt = m.node_tree
+    bsdf = [n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'][0]
+    bsdf.inputs['Specular IOR Level'].default_value = 0.06
+    bsdf.inputs['Roughness'].default_value = 0.92
+    for link in list(bsdf.inputs['Roughness'].links):
+        nt.links.remove(link)
     mats['roof_tar'] = m
 
     m = bpy.data.materials.new('roof_tile')
     _textured(m, tex_dir, 'grey_roof_tiles', 0.45, tint=(0.75, 0.72, 0.70))
+    nt = m.node_tree
+    bsdf = [n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'][0]
+    bsdf.inputs['Specular IOR Level'].default_value = 0.10
+    bsdf.inputs['Roughness'].default_value = 0.88
+    for link in list(bsdf.inputs['Roughness'].links):
+        nt.links.remove(link)
     mats['roof_tile'] = m
 
     m = bpy.data.materials.new('glass_dark')
@@ -280,7 +292,7 @@ def build_materials(tex_dir):
 
     m = bpy.data.materials.new('grass')
     nt, bsdf = _node_tree(m)
-    bsdf.inputs['Base Color'].default_value = (0.018, 0.026, 0.014, 1)
+    bsdf.inputs['Base Color'].default_value = (0.032, 0.044, 0.026, 1)
     bsdf.inputs['Roughness'].default_value = 0.95
     mats['grass'] = m
 
@@ -681,6 +693,33 @@ def _point_in_poly(p, poly):
     return inside
 
 
+def build_parks(data, dem, mats, index):
+    """Grass and park polygons as real surfaces, so a park never reads as a void."""
+    bm = bmesh.new()
+    count = 0
+    for poly in data['grass']:
+        pts = _ccw(poly)
+        if len(pts) < 3:
+            continue
+        vs = [bm.verts.new((x, y, dem.sample(x, y) + 0.10)) for x, y in pts]
+        try:
+            f = bm.faces.new(vs)
+            f.material_index = MI['grass']
+            f.normal_update()
+            if f.normal.z < 0:
+                f.normal_flip()
+            count += 1
+        except ValueError:
+            pass
+    me = bpy.data.meshes.new('parks')
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new('parks', me)
+    bpy.context.collection.objects.link(obj)
+    apply_mats(obj, mats)
+    return obj, count
+
+
 def build_vegetation(data, dem, mats, index, radius):
     bm = bmesh.new()
     rng = random.Random(5150)
@@ -696,6 +735,21 @@ def build_vegetation(data, dem, mats, index, radius):
         else:
             _broadleaf(bm, x, y, z, rng.uniform(7, 12), rng)
         count += 1
+    for poly in data['grass']:
+        xs = [p[0] for p in poly]
+        ys = [p[1] for p in poly]
+        for gx in _frange(min(xs), max(xs), 16.0):
+            for gy in _frange(min(ys), max(ys), 16.0):
+                px = gx + rng.uniform(-5.0, 5.0)
+                py = gy + rng.uniform(-5.0, 5.0)
+                if not _point_in_poly((px, py), poly):
+                    continue
+                if index.clearance((px, py)) < 1.4:
+                    continue
+                if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) > radius:
+                    continue
+                _broadleaf(bm, px, py, dem.sample(px, py), rng.uniform(7, 13), rng)
+                count += 1
     for poly in data['woods']:
         xs = [p[0] for p in poly]
         ys = [p[1] for p in poly]
@@ -807,11 +861,11 @@ def build_lamps(roads, dem, mats, index):
         _box(bm, fx, fy, top + 0.17, 0.70, 0.34, 0.10, MI['pole'])
         if idx < MAX_LIGHTS:
             lamp = bpy.data.lights.new('lamp_%d' % idx, type='SPOT')
-            lamp.energy = LAMP_W
+            lamp.energy = LAMP_W * (0.75 + 0.5 * ((idx * 37) % 11) / 10.0)
             lamp.color = blackbody_rgb(LAMP_K)
-            lamp.spot_size = math.radians(104)
+            lamp.spot_size = math.radians(96)
             lamp.spot_blend = 0.70
-            lamp.shadow_soft_size = LAMP_RADIUS
+            lamp.shadow_soft_size = 0.28
             ob = bpy.data.objects.new('lamp_%d' % idx, lamp)
             ob.location = (fx, fy, top - 0.02)
             bpy.context.collection.objects.link(ob)
@@ -1000,7 +1054,7 @@ def setup_sun(scn):
     ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.collection.objects.link(ob)
     glow = bpy.data.lights.new('skyglow', type='SUN')
-    glow.energy = 0.44
+    glow.energy = 0.50
     glow.angle = math.radians(35)
     glow.color = (0.86, 0.90, 1.0)
     g = bpy.data.objects.new('skyglow', glow)
@@ -1176,6 +1230,7 @@ def main():
     build_terrain(dem, mats)
     roads_obj, road_quads = build_roads(data['roads'], dem, mats, index)
     walk_obj, walk_quads = build_sidewalks(data['roads'], dem, mats, index)
+    park_obj, park_count = build_parks(data, dem, mats, index)
     city, bstats = build_buildings(data['buildings'], dem, mats, index, radius)
     veg, tree_count = build_vegetation(data, dem, mats, index, radius)
     lamps, lamp_count, light_count = build_lamps(data['roads'], dem, mats, index)
@@ -1203,7 +1258,7 @@ def main():
     stats = {'osm_buildings': len(data['buildings']), 'roads': len(data['roads']),
              'road_quads': road_quads, 'sidewalk_quads': walk_quads,
              'trees': tree_count, 'lamps': lamp_count, 'lights': light_count,
-             'cars': car_count, 'objects': len(bpy.data.objects),
+             'cars': car_count, 'parks': park_count, 'objects': len(bpy.data.objects),
              'materials': len(bpy.data.materials), 'samples': SAMPLES,
              'camera': cam_info}
     stats.update(bstats)

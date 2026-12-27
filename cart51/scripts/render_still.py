@@ -6,6 +6,9 @@ import sys
 import time
 
 import bpy
+from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def arg(name, default=None):
@@ -26,6 +29,35 @@ def peak_mem_mb():
     except OSError:
         pass
     return -1.0
+
+
+def add_overlay(scn, overlay_path):
+    """Alpha-over the typography on top of the graded image, in the compositor."""
+    nt = scn.node_tree
+    comp = next(n for n in nt.nodes if n.type == 'COMPOSITE')
+    mix = next(n for n in nt.nodes if n.type == 'MIX_RGB')
+    img = bpy.data.images.load(overlay_path, check_existing=False)
+    img.colorspace_settings.name = 'sRGB'
+    node = nt.nodes.new('CompositorNodeImage')
+    node.image = img
+    node.location = (160, -320)
+    over = nt.nodes.new('CompositorNodeAlphaOver')
+    over.location = (320, 0)
+    over.inputs[0].default_value = 1.0
+    nt.links.new(mix.outputs[0], over.inputs[1])
+    nt.links.new(node.outputs['Image'], over.inputs[2])
+    nt.links.new(over.outputs['Image'], comp.inputs['Image'])
+    return over
+
+
+def scale_pixels(scn, cam):
+    """Pixels covered by 100 m on the ground at the ring."""
+    from bpy_extras.object_utils import world_to_camera_view
+    import cart_osm as O
+    ring = Vector((O.RING_XY[0], O.RING_XY[1], 0.0))
+    a = world_to_camera_view(scn, cam, ring)
+    b = world_to_camera_view(scn, cam, ring + Vector((100.0, 0, 0)))
+    return abs(b.x - a.x) * scn.render.resolution_x
 
 
 def main():
@@ -60,10 +92,22 @@ def main():
     if city is not None:
         counts['city_triangles'] = len(city.data.loop_triangles)
 
+    over_node = None
+    overlay_path = arg('--overlay', '')
+    print('OVERLAY scale_px=%.1f' % scale_pixels(scn, scn.camera))
+    print('OVERLAY_POST_RENDER', overlay_path)
+
     t0 = time.time()
     scn.render.filepath = os.path.join(out_dir, 'still_%s_%dx%d.png' % (tag, res_x, res_y))
     bpy.ops.render.render(write_still=True)
     main_seconds = time.time() - t0
+    if over_node is not None:
+        nt = scn.node_tree
+        comp = next(n for n in nt.nodes if n.type == 'COMPOSITE')
+        mix = next(n for n in nt.nodes if n.type == 'MIX_RGB')
+        for link in list(comp.inputs['Image'].links):
+            nt.links.remove(link)
+        nt.links.new(mix.outputs[0], comp.inputs['Image'])
     mem = peak_mem_mb()
 
     # 3x crop of the intersection: same camera, 3x resolution, border window
