@@ -95,7 +95,23 @@ jobs:
           set -euo pipefail
           url="${REQUESTED_URL:-$SCENE_URL_SECRET}"
           [ -n "$url" ] || { echo "no scene source configured" >&2; exit 1; }
-          curl -fsSL --retry 3 -H "Authorization: Bearer $PRIVATE_REPO_TOKEN" "$url" -o "$SCENE_NAME"
+
+          # The token only ever goes to GitHub hosts. A public demo URL must not receive it.
+          auth=()
+          case "$url" in
+            https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*|https://objects.githubusercontent.com/*)
+              auth=(-H "Authorization: Bearer $PRIVATE_REPO_TOKEN") ;;
+          esac
+
+          if [[ "$url" == *.zip ]]; then
+            curl -fsSL --retry 3 "${auth[@]}" "$url" -o /tmp/scene.zip
+            mkdir -p /tmp/scene && unzip -q /tmp/scene.zip -d /tmp/scene
+            found=$(find /tmp/scene -name '*.blend' | head -1)
+            [ -n "$found" ] || { echo "no .blend inside the archive" >&2; exit 1; }
+            cp "$found" "$SCENE_NAME"
+          else
+            curl -fsSL --retry 3 "${auth[@]}" "$url" -o "$SCENE_NAME"
+          fi
           echo "scene bytes: $(stat -c%s "$SCENE_NAME")"
 
       - name: Render frames ${{ matrix.start }}-${{ matrix.end }}
