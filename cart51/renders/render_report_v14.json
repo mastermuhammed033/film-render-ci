@@ -1,0 +1,20 @@
+{
+  "render_seconds": 166.5,
+  "crop_seconds": 158.4,
+  "samples": 64,
+  "denoiser": "OPENIMAGEDENOISE",
+  "denoising_input_passes": "RGB_ALBEDO_NORMAL",
+  "resolution": [
+    1440,
+    810
+  ],
+  "peak_memory_mb": 2482.7,
+  "counts": {
+    "objects": 96,
+    "meshes": 12,
+    "lights": 83,
+    "triangles": 1633047,
+    "buildings": null,
+    "city_triangles": 1240680
+  }
+}
