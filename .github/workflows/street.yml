@@ -7,6 +7,9 @@ name: street
 # Rendered frames go to the private repo as release assets, never as artifacts here.
 
 on:
+  push:
+    paths:
+      - scene.py
   workflow_dispatch:
     inputs:
       res:
@@ -48,11 +51,11 @@ jobs:
       - name: Cache Blender tarball
         uses: actions/cache@v4
         with:
-          path: ~/blender-${{ inputs.blender_version }}-linux-x64.tar.xz
-          key: blender-${{ inputs.blender_version }}-linux-x64
+          path: ~/blender-${{ inputs.blender_version || '4.2.3' }}-linux-x64.tar.xz
+          key: blender-${{ inputs.blender_version || '4.2.3' }}-linux-x64
 
       - name: Install Blender
-        run: bash scripts/install_blender.sh "${{ inputs.blender_version }}" > /tmp/blender-install.log 2>&1 || { tail -40 /tmp/blender-install.log; exit 1; }
+        run: bash scripts/install_blender.sh "${{ inputs.blender_version || '4.2.3' }}" > /tmp/blender-install.log 2>&1 || { tail -40 /tmp/blender-install.log; exit 1; }
 
       - name: Pull the private inputs
         env:
@@ -60,19 +63,19 @@ jobs:
         run: |
           set -euo pipefail
           curl -sSL --retry 4 --retry-all-errors -H "Authorization: Bearer $ASSETS_PAT" \
-            "https://api.github.com/repos/${{ inputs.private_repo }}/tarball/main" -o /tmp/assets.tar.gz
+            "https://api.github.com/repos/${{ inputs.private_repo || 'mastermuhammed033/film-render-out' }}/tarball/main" -o /tmp/assets.tar.gz
           mkdir -p /tmp/private && tar xzf /tmp/assets.tar.gz -C /tmp/private --strip-components=1
-          ls /tmp/private/${{ inputs.assets_dir }} | head
+          ls /tmp/private/${{ inputs.assets_dir || 'assets' }} | head
 
       - name: Build and render
         run: |
           set -euo pipefail
           blender -b --python scene.py -- \
-            --assets "/tmp/private/${{ inputs.assets_dir }}" \
+            --assets "/tmp/private/${{ inputs.assets_dir || 'assets' }}" \
             --out /tmp/out \
-            --res "${{ inputs.res }}" \
-            --samples "${{ inputs.samples }}" \
-            --frames "${{ inputs.frames }}" > /tmp/render.log 2>&1 || { tail -60 /tmp/render.log; exit 1; }
+            --res "${{ inputs.res || '1440x810' }}" \
+            --samples "${{ inputs.samples || '12' }}" \
+            --frames "${{ inputs.frames || '1,2' }}" > /tmp/render.log 2>&1 || { tail -60 /tmp/render.log; exit 1; }
           grep -E 'PROBE|Saved' /tmp/render.log || true
           ls -la /tmp/out
 
@@ -81,7 +84,7 @@ jobs:
           OUT_REPO_TOKEN: ${{ secrets.ASSETS_PAT }}
         run: |
           TAG="street-${{ github.run_id }}"
-          bash scripts/upload_release.sh /tmp/out "$TAG" "street frames ${{ inputs.frames }}"
+          bash scripts/upload_release.sh /tmp/out "$TAG" "street frames ${{ inputs.frames || '1,2' }}"
 
       - name: Clean up
         if: always()

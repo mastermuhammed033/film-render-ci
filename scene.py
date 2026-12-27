@@ -20,6 +20,12 @@ SEED = int(arg("--seed", "7"))
 FRAME = int(arg("--frame", "1"))
 TOP = "--top" in argv
 SKY_ROT = float(arg("--skyrot", "0"))
+SUN_E = float(arg("--sun", "0.08"))
+SUN_EL = float(arg("--sunel", "35"))
+SKYDARK = float(arg("--skydark", "0.11"))
+ASPH = float(arg("--asph", "0.45"))
+LAMP_E = float(arg("--lamp", "80000"))
+LAMP_SZ = float(arg("--lampsize", "34"))
 DBGLIGHT = "--dbglight" in argv
 os.makedirs(OUT, exist_ok=True)
 random.seed(SEED)
@@ -52,7 +58,7 @@ scene.render.use_crop_to_border = False
 scene.render.image_settings.file_format = "PNG"
 scene.view_settings.view_transform = "AgX"
 scene.view_settings.look = "AgX - Punchy"
-scene.view_settings.exposure = 0.6
+scene.view_settings.exposure = 0.0
 
 # ---------------------------------------------------------------- world
 # camera sees a real night sky (dikhololo, very low strength = backdrop only);
@@ -67,23 +73,25 @@ wout = nt.nodes.new("ShaderNodeOutputWorld")
 mix = nt.nodes.new("ShaderNodeMixShader")
 lp = nt.nodes.new("ShaderNodeLightPath")
 
+# cool ambient fill: not a light source, just enough to read the facades as silhouettes
 bg_sky = nt.nodes.new("ShaderNodeBackground")
-bg_sky.inputs[1].default_value = 0.45
 sky_path = os.path.join(ASSETS, "dikhololo_night_2k.hdr")
+env_sky = None
 if os.path.exists(sky_path):
-    env = nt.nodes.new("ShaderNodeTexEnvironment")
-    env.image = bpy.data.images.load(sky_path)
+    env_sky = nt.nodes.new("ShaderNodeTexEnvironment")
+    env_sky.image = bpy.data.images.load(sky_path)
     mapn = nt.nodes.new("ShaderNodeMapping")
     mapn.inputs["Rotation"].default_value = (0, 0, math.radians(SKY_ROT))
-    tc = nt.nodes.new("ShaderNodeTexCoord")
-    nt.links.new(tc.outputs["Generated"], mapn.inputs["Vector"])
-    nt.links.new(mapn.outputs[0], env.inputs["Vector"])
-    nt.links.new(env.outputs[0], bg_sky.inputs[0])
+    tcw = nt.nodes.new("ShaderNodeTexCoord")
+    nt.links.new(tcw.outputs["Generated"], mapn.inputs["Vector"])
+    nt.links.new(mapn.outputs[0], env_sky.inputs["Vector"])
+    nt.links.new(env_sky.outputs[0], bg_sky.inputs[0])
 else:
-    bg_sky.inputs[0].default_value = (0.004, 0.005, 0.008, 1)
+    bg_sky.inputs[0].default_value = (0.353, 0.420, 0.478, 1)
+bg_sky.inputs[1].default_value = 0.003
 
 bg_ref = nt.nodes.new("ShaderNodeBackground")
-bg_ref.inputs[1].default_value = 0.15
+bg_ref.inputs[1].default_value = 0.03
 hdr_path = os.path.join(ASSETS, "qwantani_sunset_2k.hdr")
 if os.path.exists(hdr_path):
     env2 = nt.nodes.new("ShaderNodeTexEnvironment")
@@ -98,16 +106,20 @@ nt.links.new(bg_ref.outputs[0], mix.inputs[2])
 
 # the camera sees a much darker sky than the ambient the scene receives
 bg_dark = nt.nodes.new("ShaderNodeBackground")
-bg_dark.inputs[1].default_value = 0.045
-if os.path.exists(sky_path):
-    nt.links.new(env.outputs[0], bg_dark.inputs[0])
+bg_dark.inputs[1].default_value = SKYDARK
+if env_sky is not None:
+    nt.links.new(env_sky.outputs[0], bg_dark.inputs[0])
 else:
-    bg_dark.inputs[0].default_value = (0.002, 0.002, 0.004, 1)
+    bg_dark.inputs[0].default_value = (0.30, 0.34, 0.42, 1)
 mix2 = nt.nodes.new("ShaderNodeMixShader")
 nt.links.new(lp.outputs["Is Camera Ray"], mix2.inputs[0])
 nt.links.new(mix.outputs[0], mix2.inputs[1])
 nt.links.new(bg_dark.outputs[0], mix2.inputs[2])
 nt.links.new(mix2.outputs[0], wout.inputs[0])
+
+print("PROBE world", scene.world.name, "nodes", len(nt.nodes), "links", len(nt.links))
+for _l in nt.links:
+    print("  PROBE wlink", _l.from_node.bl_idname, _l.from_socket.name, "->", _l.to_node.bl_idname, _l.to_socket.name)
 
 # ---------------------------------------------------------------- helpers
 def principled(name, base=(0.5, 0.5, 0.5), rough=0.5, metallic=0.0):
@@ -153,7 +165,7 @@ def asphalt_material():
     coord = n.new("ShaderNodeTexCoord")
     # 1 texture tile every 4 m: object coords are metres here
     mapping = n.new("ShaderNodeMapping")
-    mapping.inputs["Scale"].default_value = (0.25, 0.25, 0.25)
+    mapping.inputs["Scale"].default_value = (0.125, 0.125, 0.125)   # 8 m tile
     l.new(coord.outputs["Object"], mapping.inputs["Vector"])
 
     albedo = os.path.join(ASSETS, "mat_asphalt_processed_1024.png")
@@ -165,10 +177,17 @@ def asphalt_material():
         dark = n.new("ShaderNodeMix")
         dark.data_type = "RGBA"
         dark.blend_type = "MULTIPLY"
-        dark.inputs["Factor"].default_value = 1.0
+        dark.inputs["Factor"].default_value = 0.7
         l.new(tex.outputs["Color"], dark.inputs[6])
-        dark.inputs[7].default_value = (0.25, 0.25, 0.25, 1)
-        l.new(dark.outputs[2], bsdf.inputs["Base Color"])
+        dark.inputs[7].default_value = (0.361, 0.376, 0.408, 1)   # #5C6068
+        # extra 0.45: asphalt must be the darkest surface in the frame
+        dark2 = n.new("ShaderNodeMix")
+        dark2.data_type = "RGBA"
+        dark2.blend_type = "MULTIPLY"
+        dark2.inputs["Factor"].default_value = 1.0
+        l.new(dark.outputs[2], dark2.inputs[6])
+        dark2.inputs[7].default_value = (ASPH, ASPH, ASPH, 1)
+        l.new(dark2.outputs[2], bsdf.inputs["Base Color"])
     else:
         bsdf.inputs["Base Color"].default_value = (0.09, 0.09, 0.10, 1)
 
@@ -180,19 +199,19 @@ def asphalt_material():
         var.image = bpy.data.images.load(varp)
         var.image.colorspace_settings.name = "Non-Color"
         vm = n.new("ShaderNodeMapping")
-        vm.inputs["Scale"].default_value = (0.25, 0.25, 0.25)
+        vm.inputs["Scale"].default_value = (0.125, 0.125, 0.125)
         l.new(coord.outputs["Object"], vm.inputs["Vector"])
         l.new(vm.outputs[0], var.inputs["Vector"])
         ramp = n.new("ShaderNodeValToRGB")
-        ramp.color_ramp.elements[0].position = 0.10
-        ramp.color_ramp.elements[0].color = (0.12, 0.12, 0.12, 1)
-        ramp.color_ramp.elements[1].position = 0.90
-        ramp.color_ramp.elements[1].color = (0.35, 0.35, 0.35, 1)
+        ramp.color_ramp.elements[0].position = 0.05
+        ramp.color_ramp.elements[0].color = (0.22, 0.22, 0.22, 1)
+        ramp.color_ramp.elements[1].position = 0.95
+        ramp.color_ramp.elements[1].color = (0.38, 0.38, 0.38, 1)
         l.new(var.outputs["Color"], ramp.inputs["Fac"])
         rfac = ramp.outputs["Color"]
     if rfac is None:
         rgb = n.new("ShaderNodeRGB")
-        rgb.outputs[0].default_value = (0.40, 0.40, 0.40, 1)
+        rgb.outputs[0].default_value = (0.30, 0.30, 0.30, 1)
         rfac = rgb.outputs[0]
     noise = n.new("ShaderNodeTexNoise")
     noise.inputs["Scale"].default_value = 0.9
@@ -212,7 +231,7 @@ def asphalt_material():
     g.color_ramp.elements[0].position = 0.15
     g.color_ramp.elements[0].color = (0.15, 0.15, 0.15, 1)
     g.color_ramp.elements[1].position = 0.95
-    g.color_ramp.elements[1].color = (0.45, 0.45, 0.45, 1)
+    g.color_ramp.elements[1].color = (0.52, 0.52, 0.52, 1)
     l.new(lw.outputs["Facing"], g.inputs["Fac"])
     fmix = n.new("ShaderNodeMix")
     fmix.data_type = "RGBA"
@@ -224,7 +243,7 @@ def asphalt_material():
 
     if os.path.exists(albedo):
         bump = n.new("ShaderNodeBump")
-        bump.inputs["Strength"].default_value = 0.25
+        bump.inputs["Strength"].default_value = 0.60
         bump.inputs["Distance"].default_value = 0.03
         l.new(tex.outputs["Color"], bump.inputs["Height"])
         l.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
@@ -233,7 +252,7 @@ def asphalt_material():
     return m
 
 ASPHALT = asphalt_material()
-CONCRETE = principled("concrete", (0.09, 0.088, 0.085), 0.82)
+CONCRETE = principled("concrete", (0.20, 0.195, 0.185), 0.78)
 METAL = principled("metal", (0.34, 0.34, 0.35), 0.42, 0.85)
 
 # ---------------------------------------------------------------- plan frame
@@ -285,13 +304,23 @@ for sgn in (-1.0, 1.0):
     inner = 5.6 * sgn
     outer = 8.6 * sgn
     ribbon(f"walk{sgn}", [(INTER + AXIS * t + SIDE * (inner + outer) / 2).xy[:] for t in range(-70, 71, 5)],
-           3.0, CONCRETE, z=0.14)
+           3.0, CONCRETE, z=0.15)
     bpy.ops.mesh.primitive_cube_add(size=1, location=(INTER + SIDE * (inner + 0.08)).to_tuple())
     curb = bpy.context.object
-    curb.scale = (70, 0.16, 0.16)
+    curb.scale = (70, 0.18, 0.15)
     curb.rotation_euler = (0, 0, math.atan2(AXIS.y, AXIS.x))
-    curb.location.z = 0.14
+    curb.location.z = 0.075
     curb.data.materials.append(CONCRETE)
+
+# faded yellow centre line
+LINEMAT = principled("centreline", (0.62, 0.50, 0.16), 0.75)
+for _t in range(-60, 60, 6):
+    _p = INTER + AXIS * _t
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(_p.x, _p.y, 0.012))
+    _ln = bpy.context.object
+    _ln.scale = (3.0, 0.10, 0.006)
+    _ln.rotation_euler = (0, 0, math.atan2(AXIS.y, AXIS.x))
+    _ln.data.materials.append(LINEMAT)
 
 # ---------------------------------------------------------------- glb import
 DROP_DEFAULT = ("Icosphere", "Plane", "Speedstone", "Area", "Camera", "Light", "Dop", "Sun", "Spot")
@@ -398,18 +427,18 @@ n1, c1 = build_row(order_n, HOUSE_FACADE, ROW_FLIP, -26.0, "n")
 print("PROBE houses placed", n1, "cursor", round(c1, 1))
 n2, c2 = build_row(order_s, -HOUSE_FACADE, ROW_FLIP + math.pi, -34.0, "s")
 print("PROBE south houses", n2, "cursor", round(c2, 1))
-if house_roots:
-    near = min(house_roots, key=lambda r: (r.location - INTER).length)
-    nmesh = 0
-    for ob in [near] + list(near.children_recursive):
+# bevel every house: edges catch the light instead of reading as cut paper
+_nmesh_all = 0
+for _root in house_roots:
+    for ob in [_root] + list(_root.children_recursive):
         if ob.type == "MESH":
             bv = ob.modifiers.new("bev", "BEVEL")
             bv.width = 0.02
             bv.segments = 2
             bv.limit_method = "ANGLE"
-            bv.angle_limit = math.radians(40)
-            nmesh += 1
-    print("PROBE bevel house", near.name, "meshes", nmesh)
+            bv.angle_limit = math.radians(30)
+            _nmesh_all += 1
+print("PROBE bevel houses", len(house_roots), "meshes", _nmesh_all)
 
 for m in bpy.data.materials:
     low = m.name.lower()
@@ -444,6 +473,25 @@ if cabpath:
 if cab:
     cb = world_bounds(cab)
     cab_c = Vector(((cb[0] + cb[1]) / 2, (cb[2] + cb[3]) / 2, 0.0))
+    # the checker beltline, as thin strips on both flanks: the detail that says "taxi"
+    stripe = bpy.data.materials.new("checker_stripe")
+    stripe.use_nodes = True
+    _sb = stripe.node_tree.nodes["Principled BSDF"]
+    _chk = stripe.node_tree.nodes.new("ShaderNodeTexChecker")
+    _chk.inputs["Scale"].default_value = 44.0
+    _tc = stripe.node_tree.nodes.new("ShaderNodeTexCoord")
+    stripe.node_tree.links.new(_tc.outputs["Object"], _chk.inputs["Vector"])
+    stripe.node_tree.links.new(_chk.outputs["Color"], _sb.inputs["Base Color"])
+    _sb.inputs["Roughness"].default_value = 0.5
+    _sb.inputs["Metallic"].default_value = 0.1
+    for _sg in (-1.0, 1.0):
+        _pp = cab_c + SIDE * (_sg * (extent(cab, SIDE) / 2 + 0.012))
+        bpy.ops.mesh.primitive_plane_add(size=1, location=(_pp.x, _pp.y, cb[4] + 0.92))
+        _st = bpy.context.object
+        _st.scale = (extent(cab, AXIS) * 0.96, 0.13, 1.0)
+        _st.rotation_euler = (math.radians(90), 0, math.atan2(AXIS.y, AXIS.x))
+        _st.data.materials.append(stripe)
+    print("PROBE stripe on both flanks")
     roof = cb[5]
 else:
     cab_c = Vector((cab_plan.x, cab_plan.y, 0))
@@ -455,7 +503,40 @@ def hexc(h):
     c = [int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
     return tuple((v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for v in c)
 
-TAXI = hexc("F2C31A")
+def add_env_reflection(m, strength=0.25):
+    """Smooth surfaces get a bright sky reflection: the world's glossy rays are
+    held at 0.03 so the asphalt stays dark, so glass/chrome/paint sample the
+    same night sky themselves along their own reflection vector."""
+    n = m.node_tree.nodes
+    l = m.node_tree.links
+    out = n.get("Material Output")
+    b = n.get("Principled BSDF")
+    if out is None or b is None:
+        return
+    env = n.new("ShaderNodeTexEnvironment")
+    hdr = os.path.join(ASSETS, "dikhololo_night_2k.hdr")
+    if os.path.exists(hdr):
+        img = bpy.data.images.get("dikhololo_night_2k.hdr")
+        env.image = img if img is not None else bpy.data.images.load(hdr)
+    else:
+        env.inputs["Color"].default_value = (0.05, 0.07, 0.11, 1)
+    tc = n.new("ShaderNodeTexCoord")
+    mapn = n.new("ShaderNodeMapping")
+    mapn.inputs["Rotation"].default_value = (0, 0, math.radians(SKY_ROT))
+    l.new(tc.outputs["Reflection"], mapn.inputs["Vector"])
+    l.new(mapn.outputs[0], env.inputs["Vector"])
+    em = n.new("ShaderNodeEmission")
+    em.inputs["Strength"].default_value = strength
+    l.new(env.outputs["Color"], em.inputs["Color"])
+    lw = n.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.5
+    mixs = n.new("ShaderNodeMixShader")
+    l.new(lw.outputs["Fresnel"], mixs.inputs[0])
+    l.new(b.outputs[0], mixs.inputs[1])
+    l.new(em.outputs[0], mixs.inputs[2])
+    l.new(mixs.outputs[0], out.inputs["Surface"])
+
+TAXI = hexc("A8860F")
 if cab:
     seen = set()
     for ob in cab.children_recursive:
@@ -471,38 +552,103 @@ if cab:
             b = m.node_tree.nodes.get("Principled BSDF")
             if b is None:
                 continue
+            # the GLB ships an atlas on every socket; a flat number under it does nothing
+            for _sock in ("Base Color", "Roughness", "Metallic", "Specular IOR Level", "Normal"):
+                if _sock in b.inputs:
+                    for _lnk in list(b.inputs[_sock].links):
+                        m.node_tree.links.remove(_lnk)
             if "glass" in low:
-                b.inputs["Base Color"].default_value = (0.02, 0.024, 0.03, 1)
-                b.inputs["Roughness"].default_value = 0.08
+                b.inputs["Base Color"].default_value = (*hexc("0B0D10"), 1)
+                b.inputs["Roughness"].default_value = 0.02
                 b.inputs["Specular IOR Level"].default_value = 1.0
                 b.inputs["Transmission Weight"].default_value = 0.0
+                add_env_reflection(m, 0.25)
                 kind = "glass"
             elif low == "car body":
                 b.inputs["Base Color"].default_value = (*TAXI, 1)
-                b.inputs["Metallic"].default_value = 0.3
-                b.inputs["Roughness"].default_value = 0.3
+                b.inputs["Metallic"].default_value = 0.15
+                b.inputs["Roughness"].default_value = 0.50
+                b.inputs["Specular IOR Level"].default_value = 0.35
+                # procedural checker beltline: the one detail that says "Checker cab"
+                _n = m.node_tree.nodes
+                _l = m.node_tree.links
+                _gen = _n.new("ShaderNodeTexCoord")
+                _sep = _n.new("ShaderNodeSeparateXYZ")
+                _l.new(_gen.outputs["Generated"], _sep.inputs[0])
+                _band = _n.new("ShaderNodeValToRGB")
+                _band.color_ramp.elements[0].position = 0.30
+                _band.color_ramp.elements[0].color = (0, 0, 0, 1)
+                _band.color_ramp.elements[1].position = 0.34
+                _band.color_ramp.elements[1].color = (1, 1, 1, 1)
+                _band.color_ramp.elements.new(0.62).color = (1, 1, 1, 1)
+                _band.color_ramp.elements.new(0.68).color = (0, 0, 0, 1)
+                _l.new(_sep.outputs["Z"], _band.inputs["Fac"])
+                # checkers sized in the cab's own generated box: 24 along the body,
+                # 50 up the height, so the beltline band holds exactly two rows
+                _sxy = _n.new("ShaderNodeSeparateXYZ")
+                _l.new(_gen.outputs["Generated"], _sxy.inputs[0])
+                _mx = _n.new("ShaderNodeMath")
+                _mx.operation = "MULTIPLY"
+                _mx.inputs[1].default_value = 24.0
+                _l.new(_sxy.outputs["X"], _mx.inputs[0])
+                _mz = _n.new("ShaderNodeMath")
+                _mz.operation = "MULTIPLY"
+                _mz.inputs[1].default_value = 50.0
+                _l.new(_sxy.outputs["Z"], _mz.inputs[0])
+                _cmb = _n.new("ShaderNodeCombineXYZ")
+                _l.new(_mx.outputs[0], _cmb.inputs["X"])
+                _l.new(_mz.outputs[0], _cmb.inputs["Z"])
+                _chk = _n.new("ShaderNodeTexChecker")
+                _chk.inputs["Scale"].default_value = 1.0
+                _chk.inputs["Color1"].default_value = (0.88, 0.86, 0.80, 1)
+                _chk.inputs["Color2"].default_value = (0.012, 0.012, 0.014, 1)
+                _l.new(_cmb.outputs[0], _chk.inputs["Vector"])
+                _mix = _n.new("ShaderNodeMix")
+                _mix.data_type = "RGBA"
+                _l.new(_band.outputs["Color"], _mix.inputs[0])
+                _mix.inputs[6].default_value = (*TAXI, 1)
+                _l.new(_chk.outputs["Color"], _mix.inputs[7])
+                _l.new(_mix.outputs[2], b.inputs["Base Color"])
                 kind = "taxi-body"
             elif "velg" in low:
-                b.inputs["Base Color"].default_value = (*hexc("C9C9C9"), 1)
+                b.inputs["Base Color"].default_value = (*hexc("D8D8D8"), 1)
                 b.inputs["Metallic"].default_value = 1.0
-                b.inputs["Roughness"].default_value = 0.12
+                b.inputs["Roughness"].default_value = 0.08
+                add_env_reflection(m, 0.25)
                 kind = "rim"
             elif "int lamp" in low:
                 b.inputs["Emission Color"].default_value = (*hexc("FFD9A0"), 1)
-                b.inputs["Emission Strength"].default_value = 0.6
+                b.inputs["Emission Strength"].default_value = 1.5
                 kind = "salon-lamp"
             elif "black window" in low:
-                b.inputs["Base Color"].default_value = (0.01, 0.01, 0.01, 1)
-                b.inputs["Roughness"].default_value = 0.2
+                b.inputs["Base Color"].default_value = (*hexc("0B0D10"), 1)
+                b.inputs["Roughness"].default_value = 0.02
+                b.inputs["Specular IOR Level"].default_value = 1.0
+                b.inputs["Transmission Weight"].default_value = 0.0
+                add_env_reflection(m, 0.25)
                 kind = "black-window"
             elif any(k in low for k in ("steel", "chrome", "metal", "bumper")):
-                b.inputs["Base Color"].default_value = (0.85, 0.85, 0.87, 1)
+                b.inputs["Base Color"].default_value = (*hexc("D8D8D8"), 1)
                 b.inputs["Metallic"].default_value = 1.0
-                b.inputs["Roughness"].default_value = 0.15
+                b.inputs["Roughness"].default_value = 0.08
+                add_env_reflection(m, 0.25)
                 kind = "metal"
             elif any(k in low for k in ("tire", "tyre", "rubber", "wheel")):
-                b.inputs["Base Color"].default_value = (0.02, 0.02, 0.02, 1)
-                b.inputs["Roughness"].default_value = 0.8
+                b.inputs["Base Color"].default_value = (*hexc("0A0A0A"), 1)
+                b.inputs["Roughness"].default_value = 0.92
+                b.inputs["Specular IOR Level"].default_value = 0.3
+                _n = m.node_tree.nodes
+                _l = m.node_tree.links
+                _tc = _n.new("ShaderNodeTexCoord")
+                _nz = _n.new("ShaderNodeTexNoise")
+                _nz.inputs["Scale"].default_value = 80.0
+                _nz.inputs["Detail"].default_value = 6.0
+                _l.new(_tc.outputs["Object"], _nz.inputs["Vector"])
+                _bp = _n.new("ShaderNodeBump")
+                _bp.inputs["Strength"].default_value = 0.15
+                _bp.inputs["Distance"].default_value = 0.005
+                _l.new(_nz.outputs["Fac"], _bp.inputs["Height"])
+                _l.new(_bp.outputs["Normal"], b.inputs["Normal"])
                 kind = "rubber"
             elif any(k in low for k in ("int", "speedo", "fuel", "seat", "dash")):
                 b.inputs["Base Color"].default_value = (0.10, 0.07, 0.05, 1)
@@ -532,16 +678,30 @@ if cab:
 if cab:
     rd = bpy.data.lights.new("rim", type="AREA")
     rd.shape = "RECTANGLE"
-    rd.size = 1.2
-    rd.size_y = 0.4
-    rd.energy = 30.0
-    rd.color = (1.0, 0.88, 0.70)
+    rd.size = 1.0
+    rd.size_y = 0.5
+    rd.energy = 90.0
+    rd.color = (0.561, 0.659, 0.741)   # #8fa8bd
     ro = bpy.data.objects.new("rim", rd)
     bpy.context.collection.objects.link(ro)
     rim_pos = Vector((cab_c.x, cab_c.y, 0)) + AXIS * -3.2 + SIDE * 2.6
     ro.location = Vector((rim_pos.x, rim_pos.y, 1.1))
     ro.rotation_mode = "QUATERNION"
     ro.rotation_quaternion = (Vector((cab_c.x, cab_c.y, 1.0)) - ro.location).normalized().to_track_quat("-Z", "Y")
+
+# ---------------------------------------------------------------- cool fill
+fd = bpy.data.lights.new("fill", type="AREA")
+fd.shape = "RECTANGLE"
+fd.size = 26.0
+fd.size_y = 26.0
+fd.energy = 220.0
+fd.color = (0.353, 0.420, 0.478)   # #5a6b7a
+fo = bpy.data.objects.new("fill", fd)
+bpy.context.collection.objects.link(fo)
+_fp = INTER + AXIS * -12.0 + SIDE * -2.0
+fo.location = Vector((_fp.x, _fp.y, 16.0))
+fo.rotation_mode = "QUATERNION"
+fo.rotation_quaternion = (Vector((INTER.x, INTER.y, 0.0)) - fo.location).normalized().to_track_quat("-Z", "Y")
 
 # ---------------------------------------------------------------- the one lamp
 LAMP_S = 4.0                      # metres along the street from the cab
@@ -566,10 +726,10 @@ arm.data.materials.append(pole_mat)
 head = Vector((lamp_plan.x - SIDE.x * arm_len, lamp_plan.y - SIDE.y * arm_len, POLE_H - 0.16))
 
 ld = bpy.data.lights.new("sodium", type="SPOT")
-ld.color = (1.0, 0.60, 0.24)
-ld.energy = 26000.0
+ld.color = (0.910, 0.863, 0.784)   # #e8dcc8
+ld.energy = LAMP_E
 ld.shadow_soft_size = 0.18
-ld.spot_size = math.radians(38)
+ld.spot_size = math.radians(LAMP_SZ)
 ld.spot_blend = 0.85
 light = bpy.data.objects.new("sodium", ld)
 bpy.context.collection.objects.link(light)
@@ -622,7 +782,11 @@ for i in range(7):
     w = bpy.context.object
     w.rotation_mode = "QUATERNION"
     w.rotation_quaternion = SIDE.to_track_quat("Z", "Y")
-    w.data.materials.append(WIN)
+    wm = WIN.copy()
+    wm.name = f"win_lit_{i}"
+    _wb = wm.node_tree.nodes["Principled BSDF"]
+    _wb.inputs["Emission Strength"].default_value = 1.6 if random.random() < 0.45 else 0.0
+    w.data.materials.append(wm)
 
 # ---------------------------------------------------------------- flat materials -> real materials
 def nodes_of(m):
@@ -662,41 +826,27 @@ def setup_house_material(m):
         b.inputs["Roughness"].default_value = 0.45
         return "door"
     if low.startswith("trim"):
+        # flat painted trim: one clean colour, no noise overlay, no variation
+        b.inputs["Base Color"].default_value = (*hexc("D8D2C4"), 1)
+        b.inputs["Roughness"].default_value = 0.55
         co = tex_coord(n, l)
         noise = n.new("ShaderNodeTexNoise")
-        noise.inputs["Scale"].default_value = 12.0
-        noise.inputs["Detail"].default_value = 6.0
+        noise.inputs["Scale"].default_value = 2.0
+        noise.inputs["Detail"].default_value = 2.0
         l.new(co, noise.inputs["Vector"])
-        ramp = n.new("ShaderNodeValToRGB")
-        ramp.color_ramp.elements[0].position = 0.40
-        ramp.color_ramp.elements[1].position = 0.60
-        l.new(noise.outputs["Fac"], ramp.inputs["Fac"])
-        mul = n.new("ShaderNodeMix")
-        mul.data_type = "RGBA"
-        mul.blend_type = "MULTIPLY"
-        mul.inputs["Factor"].default_value = 0.85
-        mul.inputs[6].default_value = (*hexc("D8D2C4"), 1)
-        l.new(ramp.outputs["Color"], mul.inputs[7])
-        l.new(mul.outputs[2], b.inputs["Base Color"])
         bump = n.new("ShaderNodeBump")
-        bump.inputs["Strength"].default_value = 0.08
+        bump.inputs["Strength"].default_value = 0.02
+        bump.inputs["Distance"].default_value = 0.02
         l.new(noise.outputs["Fac"], bump.inputs["Height"])
         l.new(bump.outputs["Normal"], b.inputs["Normal"])
-        rr = n.new("ShaderNodeValToRGB")
-        rr.color_ramp.elements[0].position = 0.3
-        rr.color_ramp.elements[0].color = (0.35, 0.35, 0.35, 1)
-        rr.color_ramp.elements[1].position = 0.7
-        rr.color_ramp.elements[1].color = (0.65, 0.65, 0.65, 1)
-        l.new(noise.outputs["Fac"], rr.inputs["Fac"])
-        l.new(rr.outputs["Color"], b.inputs["Roughness"])
         return "trim"
     if low.startswith("window") or low == "glass":
+        # flat dark glazing, clean trim-coloured mullions, no noise anywhere
         b.inputs["Base Color"].default_value = (*hexc("0B0D10"), 1)
         b.inputs["Transmission Weight"].default_value = 0.0
-        b.inputs["Roughness"].default_value = 0.08
+        b.inputs["Roughness"].default_value = 0.05
         b.inputs["Specular IOR Level"].default_value = 1.0
         b.inputs["IOR"].default_value = 1.45
-        # glazing bars, faked in the shader: two band patterns crossed
         co = tex_coord(n, l)
         w1 = n.new("ShaderNodeTexWave")
         w1.wave_type = "BANDS"
@@ -713,23 +863,17 @@ def setup_house_material(m):
         l.new(w1.outputs["Fac"], mulw.inputs[0])
         l.new(w2.outputs["Fac"], mulw.inputs[1])
         bar = n.new("ShaderNodeValToRGB")
-        bar.color_ramp.elements[0].position = 0.12
+        bar.color_ramp.elements[0].position = 0.44
         bar.color_ramp.elements[0].color = (0, 0, 0, 1)
-        bar.color_ramp.elements[1].position = 0.22
+        bar.color_ramp.elements[1].position = 0.54
         bar.color_ramp.elements[1].color = (1, 1, 1, 1)
         l.new(mulw.outputs[0], bar.inputs["Fac"])
         mixc = n.new("ShaderNodeMix")
         mixc.data_type = "RGBA"
-        mixc.inputs["Factor"].default_value = 0.0
         l.new(bar.outputs["Color"], mixc.inputs[0])
         mixc.inputs[6].default_value = (*hexc("0B0D10"), 1)
-        mixc.inputs[7].default_value = (*hexc("05060A"), 1)
+        mixc.inputs[7].default_value = (*hexc("D8D2C4"), 1)
         l.new(mixc.outputs[2], b.inputs["Base Color"])
-        bump = n.new("ShaderNodeBump")
-        bump.inputs["Strength"].default_value = 0.6
-        bump.inputs["Distance"].default_value = 0.02
-        l.new(bar.outputs["Color"], bump.inputs["Height"])
-        l.new(bump.outputs["Normal"], b.inputs["Normal"])
         return "glass"
     if low.startswith("metal"):
         b.inputs["Base Color"].default_value = (*hexc("2A2A2C"), 1)
@@ -749,11 +893,11 @@ def setup_house_material(m):
         b.inputs["Roughness"].default_value = 0.6
         co = tex_coord(n, l)
         noise = n.new("ShaderNodeTexNoise")
-        noise.inputs["Scale"].default_value = 40.0
+        noise.inputs["Scale"].default_value = 14.0
         noise.inputs["Detail"].default_value = 8.0
         l.new(co, noise.inputs["Vector"])
         bump = n.new("ShaderNodeBump")
-        bump.inputs["Strength"].default_value = 0.3
+        bump.inputs["Strength"].default_value = 0.10
         l.new(noise.outputs["Fac"], bump.inputs["Height"])
         l.new(bump.outputs["Normal"], b.inputs["Normal"])
         return "stone"
@@ -768,7 +912,7 @@ def add_grunge_and_bevel(m):
         return
     coord = n.new("ShaderNodeTexCoord")
     noise = n.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = 8.0
+    noise.inputs["Scale"].default_value = 3.0
     noise.inputs["Detail"].default_value = 6.0
     noise.inputs["Roughness"].default_value = 0.65
     l.new(coord.outputs["Object"], noise.inputs["Vector"])
@@ -779,16 +923,7 @@ def add_grunge_and_bevel(m):
     ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1)
     l.new(noise.outputs["Fac"], ramp.inputs["Fac"])
 
-    base = b.inputs["Base Color"]
-    if base.links:
-        src = base.links[0].from_socket
-        mul = n.new("ShaderNodeMix")
-        mul.data_type = "RGBA"
-        mul.blend_type = "MULTIPLY"
-        mul.inputs["Factor"].default_value = 0.92
-        l.new(src, mul.inputs[6])
-        l.new(ramp.outputs["Color"], mul.inputs[7])
-        l.new(mul.outputs[2], base)
+    # grunge lives in the roughness only: the cladding texture keeps its own colour
     rough = b.inputs["Roughness"]
     rmix = n.new("ShaderNodeMix")
     rmix.data_type = "RGBA"
@@ -814,6 +949,28 @@ for m in list(bpy.data.materials):
     if any(k in low for k in ("wall", "roof")):
         add_grunge_and_bevel(m)
         print("PROBE realism", m.name)
+    if "roof" in low:
+        # roofs read too dark against the facade target: lift the albedo, not the light
+        _n, _l, _b = nodes_of(m)
+        if _b is not None and _b.inputs["Base Color"].links:
+            _src = _b.inputs["Base Color"].links[0].from_socket
+            _hs = _n.new("ShaderNodeHueSaturation")
+            _hs.inputs["Value"].default_value = float(arg("--roofgain", "4.0"))
+            _l.new(_src, _hs.inputs["Color"])
+            _l.new(_hs.outputs["Color"], _b.inputs["Base Color"])
+            print("PROBE roofgain", m.name, arg("--roofgain", "4.0"))
+
+# ---------------------------------------------------------------- texture probe
+def _img_of(matname):
+    m = bpy.data.materials.get(matname)
+    if not m or not m.use_nodes:
+        return None
+    for nd in m.node_tree.nodes:
+        if nd.type == "TEX_IMAGE" and nd.image:
+            return nd.image.name
+    return None
+for _mn in ("Wall", "Roof", "BaseCourse", "wet_asphalt"):
+    print("PROBE tex", _mn, "->", _img_of(_mn))
 
 # ---------------------------------------------------------------- street props
 PROP_SPECS = [("fire_hydrant", 0.75, -3.0, -6.2), ("trash_can", 1.05, 9.0, -6.4),
@@ -841,16 +998,57 @@ for prefix, target_h, s_pos, side_off in PROP_SPECS:
 # ---------------------------------------------------------------- haze
 bpy.ops.mesh.primitive_cube_add(size=1, location=(INTER.x + AXIS.x * 2.0, INTER.y + AXIS.y * 2.0, 6.0))
 haze = bpy.context.object
-haze.scale = (120, 120, 45)
+haze.scale = (240, 240, 60)
 haze.display_type = "BOUNDS"
 vol = bpy.data.materials.new("haze")
 vol.use_nodes = True
 vn = vol.node_tree.nodes
 pv = vn.new("ShaderNodeVolumePrincipled")
-pv.inputs["Density"].default_value = 0.0
-pv.inputs["Color"].default_value = (0.55, 0.55, 0.6, 1)
+pv.inputs["Density"].default_value = 0.0016
+pv.inputs["Color"].default_value = (0.102, 0.102, 0.118, 1)   # #1A1A1E
 vol.node_tree.links.new(pv.outputs[0], vn["Material Output"].inputs["Volume"])
+_tr = vn.new("ShaderNodeBsdfTransparent")
+vol.node_tree.links.new(_tr.outputs[0], vn["Material Output"].inputs["Surface"])
 haze.data.materials.append(vol)
+# TEST: remove haze
+bpy.data.objects.remove(haze, do_unlink=True)
+
+# ---------------------------------------------------------------- moon + moonlight
+_moon_dir = None
+try:
+    _fwd0 = Vector((AXIS.x, AXIS.y, 0.0)).normalized()
+except Exception:
+    _fwd0 = AXIS.copy()
+_az = math.atan2(_fwd0.y, _fwd0.x) + math.radians(7.0)   # left of the axis
+_el = math.radians(15.0)
+_moon_dir = Vector((math.cos(_az) * math.cos(_el), math.sin(_az) * math.cos(_el), math.sin(_el)))
+moon_pos = Vector((INTER.x, INTER.y, 0.0)) + _moon_dir * 400.0
+bpy.ops.mesh.primitive_uv_sphere_add(radius=4.5, location=moon_pos, segments=48, ring_count=24)
+moon = bpy.context.object
+mm = bpy.data.materials.new("moon")
+mm.use_nodes = True
+mb = mm.node_tree.nodes["Principled BSDF"]
+mb.inputs["Base Color"].default_value = (0.91, 0.89, 0.85, 1)
+mb.inputs["Roughness"].default_value = 0.9
+mb.inputs["Emission Color"].default_value = (0.910, 0.894, 0.847, 1)   # #E8E4D8
+mb.inputs["Emission Strength"].default_value = 5.0
+moon.data.materials.append(mm)
+moon.visible_shadow = False
+
+sd = bpy.data.lights.new("moonlight", type="SUN")
+sd.color = (0.486, 0.576, 0.722)   # #7C93B8
+sd.energy = SUN_E
+sd.angle = math.radians(2.5)
+so = bpy.data.objects.new("moonlight", sd)
+bpy.context.collection.objects.link(so)
+so.rotation_mode = "QUATERNION"
+# the moonlight is lifted to 35 deg so it rakes the roofs; the visible moon disc
+# stays at 15 deg, where the 35 mm frame actually holds it
+_el_sun = math.radians(SUN_EL)
+_sun_dir = Vector((math.cos(_az) * math.cos(_el_sun), math.sin(_az) * math.cos(_el_sun), math.sin(_el_sun)))
+so.rotation_quaternion = _sun_dir.to_track_quat("Z", "Y")
+print("PROBE sun el %.0f energy %.2f skydark %.2f asph %.2f lamp %.0f spot %.0f" % (SUN_EL, SUN_E, SKYDARK, ASPH, LAMP_E, LAMP_SZ))
+print("PROBE moon dir %.2f %.2f %.2f" % (_moon_dir.x, _moon_dir.y, _moon_dir.z))
 
 # ---------------------------------------------------------------- camera (built, not guessed)
 D_CAM = 14.0
@@ -883,7 +1081,7 @@ for nm, ob in (("cab", cab),):
     c = Vector(((bb2[0] + bb2[1]) / 2, (bb2[2] + bb2[3]) / 2, (bb2[4] + bb2[5]) / 2))
     nd = world_to_camera_view(scene, cam, c)
     print(f"PROBE NDC {nm} x={nd.x:.2f} y={nd.y:.2f} depth={nd.z:.2f}")
-for nm, pt in (("pole_base", Vector((lamp_plan.x, lamp_plan.y, 0.0))),
+for nm, pt in (("moon", moon_pos), ("pole_base", Vector((lamp_plan.x, lamp_plan.y, 0.0))),
                ("pole_top", Vector((lamp_plan.x, lamp_plan.y, POLE_H))),
                ("head", head)):
     nd = world_to_camera_view(scene, cam, pt)
@@ -893,6 +1091,25 @@ if cab:
     cam_data.dof.focus_object = cab
 print(f"PROBE cam ({cam.location.x:.1f},{cam.location.y:.1f},{cam.location.z:.1f}) "
       f"look ({look.x:.1f},{look.y:.1f},{look.z:.1f}) fwd ({fwd.x:.2f},{fwd.y:.2f},{fwd.z:.2f})")
+
+CABCLOSE = "--cabcloseup" in argv
+if CABCLOSE and cab:
+    _cc = Vector((cab_c.x, cab_c.y, 1.00))
+    _cp = Vector((cab_c.x, cab_c.y, 0)) + SIDE * 4.2 - AXIS * 1.6
+    cam.location = Vector((_cp.x, _cp.y, 1.35))
+    cam.rotation_quaternion = (_cc - Vector(cam.location)).normalized().to_track_quat("-Z", "Y")
+    cam_data.lens = 50.0
+    cam_data.dof.use_dof = False
+    print("PROBE cabcloseup cam (%.1f,%.1f,%.1f)" % (cam.location.x, cam.location.y, cam.location.z))
+
+CLOSEUP = "--closeup" in argv
+if CLOSEUP:
+    _cu = INTER + AXIS * 6.0 + SIDE * (HOUSE_FACADE - 7.0)
+    cam.location = Vector((_cu.x, _cu.y, 3.2))
+    _tgt = INTER + AXIS * 6.0 + SIDE * HOUSE_FACADE
+    _tgt = Vector((_tgt.x, _tgt.y, 3.4))
+    cam.rotation_quaternion = (_tgt - cam.location).normalized().to_track_quat("-Z", "Y")
+    cam_data.lens = 50.0
 
 if TOP:
     cam_data.type = "ORTHO"
@@ -906,6 +1123,29 @@ if DBGLIGHT:
     bpy.context.collection.objects.link(so)
     so.rotation_euler = (math.radians(55), 0, math.radians(30))
 
+# ---------------------------------------------------------------- compositor: moon glow
+scene.use_nodes = True
+ct = scene.node_tree
+for _cn in list(ct.nodes):
+    ct.nodes.remove(_cn)
+_rl = ct.nodes.new("CompositorNodeRLayers")
+_gl = ct.nodes.new("CompositorNodeGlare")
+_gl.glare_type = "FOG_GLOW"
+try:
+    _gl.quality = "HIGH"
+except Exception:
+    pass
+for _key, _val in (("Threshold", 1.0), ("Size", 7), ("Strength", 1.0)):
+    if _key in _gl.inputs:
+        try:
+            _gl.inputs[_key].default_value = _val
+        except Exception as _e:
+            print("PROBE glare skip", _key, _e)
+print("PROBE glare fog_glow threshold 1.0 size 7")
+_cmp = ct.nodes.new("CompositorNodeComposite")
+ct.links.new(_rl.outputs["Image"], _gl.inputs["Image"])
+ct.links.new(_gl.outputs["Image"], _cmp.inputs["Image"])
+
 import time
 FRAMES = [int(x) for x in arg("--frames", str(FRAME)).split(",") if x.strip()]
 print(f"PROBE res {scene.render.resolution_x}x{scene.render.resolution_y} "
@@ -917,4 +1157,17 @@ for fr in FRAMES:
     bpy.ops.render.render(write_still=True)
     dt = time.time() - t0
     print(f"PROBE frametime {fr} {dt:.1f}s")
+    try:
+        im = bpy.data.images.load(scene.render.filepath)
+        px = list(im.pixels)
+        n = len(px) // 4
+        tot = 0.0
+        cnt = 0
+        for i in range(0, n, 7):
+            tot += 0.2126 * px[4 * i] + 0.7152 * px[4 * i + 1] + 0.0722 * px[4 * i + 2]
+            cnt += 1
+        print(f"PROBE meanlum {fr} {tot / max(cnt, 1):.4f}")
+        bpy.data.images.remove(im)
+    except Exception as e:
+        print("PROBE meanlum failed", e)
     print("PROBE rendered", scene.render.filepath)
