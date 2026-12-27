@@ -1010,9 +1010,9 @@ def setup_compositor(scn):
     cb = nt.nodes.new('CompositorNodeColorBalance')
     cb.location = (-320, 0)
     cb.correction_method = 'OFFSET_POWER_SLOPE'
-    cb.offset = (0.985, 0.995, 1.030)
+    cb.offset = (-0.0035, 0.0, 0.0090)
     cb.power = (1.0, 1.0, 1.0)
-    cb.slope = (1.035, 1.0, 0.975)
+    cb.slope = (1.045, 1.0, 0.965)
     lens = nt.nodes.new('CompositorNodeLensdist')
     lens.location = (-80, 0)
     for sock, val in (('Distort', -0.004), ('Dispersion', DISPERSION)):

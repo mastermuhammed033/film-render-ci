@@ -29,7 +29,7 @@ what was used.
 | node | spec | used |
 | --- | --- | --- |
 | Glare | Fog Glow, threshold 1.5-3.0, mix -0.6 - -0.8, size 7-8 | FOG_GLOW, threshold 2.0, mix -0.70, size 8, quality HIGH |
-| Color Balance | Offset/Power/Slope, cool lift, warm gain | offset (0.985, 0.995, 1.030), power (1,1,1), slope (1.035, 1.0, 0.975) |
+| Color Balance | Offset/Power/Slope, cool lift, warm gain | offset (-0.0035, 0.0, 0.0090), power (1,1,1), slope (1.045, 1.0, 0.965) |
 | Lens Distortion | dispersion 0.003-0.008 | distortion -0.004, dispersion 0.005 |
 | Vignette | Ellipse mask + large blur, multiply 0.15-0.25 | ellipse 0.92 x 0.92, gauss blur 220 px, multiply 0.20 |
 
