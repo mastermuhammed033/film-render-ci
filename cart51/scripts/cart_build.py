@@ -306,7 +306,7 @@ def build_materials(tex_dir):
 
     m = bpy.data.materials.new('leaf')
     nt, bsdf = _node_tree(m)
-    bsdf.inputs['Base Color'].default_value = (0.014, 0.022, 0.012, 1)
+    bsdf.inputs['Base Color'].default_value = (0.008, 0.013, 0.007, 1)
     bsdf.inputs['Roughness'].default_value = 0.85
     mats['leaf'] = m
 
@@ -787,25 +787,6 @@ def _cyl(bm, cx, cy, z, r, h, mat, sides=6):
     f.material_index = mat
 
 
-def _conifer(bm, x, y, z, h, rng):
-    trunk_h = h * 0.24
-    _cyl(bm, x, y, z, h * 0.026, trunk_h, MI['bark'], 5)
-    lean = rng.uniform(0.86, 1.14)
-    for i in range(3):
-        t = i / 3.0
-        zz = z + trunk_h * 0.55 + t * h * 0.55
-        rr = h * (0.215 - 0.040 * i) * rng.uniform(0.82, 1.18) * lean
-        _cone(bm, x, y, zz, rr, h * (0.40 - 0.045 * i), MI['leaf'], 9)
-
-
-def _broadleaf(bm, x, y, z, h, rng):
-    _cyl(bm, x, y, z, h * 0.028, h * 0.45, MI['bark'], 5)
-    cx, cy, cz = x, y, z + h * 0.62
-    r = h * 0.30
-    _cone(bm, cx, cy, cz - r * 0.5, r, r * 1.5, MI['leaf'], 7)
-    _cone(bm, cx, cy, cz + r * 0.1, r * 0.75, r * 1.2, MI['leaf'], 7)
-
-
 def _frange(a, b, step):
     v = a
     while v < b:
@@ -825,6 +806,97 @@ def _point_in_poly(p, poly):
             if x < xin:
                 inside = not inside
     return inside
+
+
+def _aerial_sampler(tex_dir):
+    """Return f(x, y) -> (r, g, b) in sRGB 0..1 sampled from the NAIP aerial."""
+    path = os.path.join(tex_dir, 'aerial.jpg')
+    if not os.path.exists(path):
+        return None
+    try:
+        import numpy as np
+    except Exception:
+        return None
+    img = bpy.data.images.load(path, check_existing=True)
+    w, h = img.size
+    buf = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(buf)
+    arr = buf.reshape(h, w, 4)[::-1, :, :3]      # row 0 = north edge
+    lon0, lat0, lon1, lat1 = AERIAL_BBOX
+    x0, y0 = O.latlon_to_xy(lat0, lon0)
+    x1, y1 = O.latlon_to_xy(lat1, lon1)
+    dx, dy = (x1 - x0), (y1 - y0)
+
+    def sample(x, y):
+        u = (x - x0) / dx
+        v = (y - y0) / dy
+        if not (0.0 <= u < 1.0 and 0.0 <= v < 1.0):
+            return None
+        px = min(w - 1, int(u * w))
+        py = min(h - 1, int((1.0 - v) * h))
+        r, g, b = arr[py, px]
+        return (float(r), float(g), float(b))   # byte image: already sRGB 0..1
+    return sample
+
+
+def _paved(rgb):
+    """Pale, desaturated pixels: asphalt, concrete, flat roofs."""
+    if rgb is None:
+        return True
+    r, g, b = rgb
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    mx = max(r, g, b)
+    mn = min(r, g, b)
+    sat = 0.0 if mx <= 0.0 else (mx - mn) / mx
+    return lum > 0.50 and sat < 0.26
+
+
+def _ball(bm, cx, cy, cz, r, rz, mat, seg=7, rings=4):
+    rows = []
+    for j in range(1, rings):
+        phi = math.pi * j / rings
+        sr = math.sin(phi)
+        zz = cz + rz * math.cos(phi)
+        rows.append([bm.verts.new((cx + r * sr * math.cos(2 * math.pi * i / seg),
+                                   cy + r * sr * math.sin(2 * math.pi * i / seg), zz))
+                     for i in range(seg)])
+    top = bm.verts.new((cx, cy, cz + rz))
+    bot = bm.verts.new((cx, cy, cz - rz))
+    for i in range(seg):
+        f = bm.faces.new((rows[0][i], rows[0][(i + 1) % seg], top))
+        f.material_index = mat
+    for j in range(len(rows) - 1):
+        for i in range(seg):
+            f = bm.faces.new((rows[j][i], rows[j][(i + 1) % seg],
+                              rows[j + 1][(i + 1) % seg], rows[j + 1][i]))
+            f.material_index = mat
+    for i in range(seg):
+        f = bm.faces.new((rows[-1][i], rows[-1][(i + 1) % seg], bot))
+        f.material_index = mat
+
+
+def _tree(bm, x, y, z, h, rng):
+    """San Francisco street tree: round or oval crown, never a cone."""
+    trunk_h = h * rng.uniform(0.24, 0.38)
+    _cyl(bm, x, y, z, h * 0.022, trunk_h, MI['bark'], 5)
+    cz = z + trunk_h
+    kind = rng.random()
+    if kind < 0.46:                       # round crown, 2-3 overlapping lobes
+        lobes = rng.randint(2, 3)
+        for _ in range(lobes):
+            r = h * rng.uniform(0.20, 0.30)
+            _ball(bm, x + rng.uniform(-0.14, 0.14) * h, y + rng.uniform(-0.14, 0.14) * h,
+                  cz + r * rng.uniform(0.55, 1.05), r, r * rng.uniform(0.72, 0.98),
+                  MI['leaf'], 7, 4)
+    elif kind < 0.80:                     # tall oval
+        r = h * rng.uniform(0.18, 0.24)
+        _ball(bm, x, y, cz + h * 0.26, r, r * rng.uniform(1.35, 1.85), MI['leaf'], 7, 5)
+    else:                                 # irregular, 3-4 small lobes
+        for _ in range(rng.randint(3, 4)):
+            r = h * rng.uniform(0.13, 0.21)
+            _ball(bm, x + rng.uniform(-0.22, 0.22) * h, y + rng.uniform(-0.22, 0.22) * h,
+                  cz + rng.uniform(0.2, 1.1) * h * 0.5, r, r * rng.uniform(0.7, 1.1),
+                  MI['leaf'], 6, 4)
 
 
 def build_parks(data, dem, mats, index):
@@ -854,53 +926,55 @@ def build_parks(data, dem, mats, index):
     return obj, count
 
 
-def build_vegetation(data, dem, mats, index, radius):
+def build_vegetation(data, dem, mats, index, radius, tex_dir=None):
     bm = bmesh.new()
     rng = random.Random(5150)
+    sample = _aerial_sampler(tex_dir) if tex_dir else None
     count = 0
-    for x, y in data['trees']:
-        if math.hypot(x - O.RING_XY[0], y - O.RING_XY[1]) > radius:
-            continue
-        if index.clearance((x, y)) < 1.0:
-            continue
-        z = dem.sample(x, y)
-        if rng.random() < 0.55:
-            _conifer(bm, x, y, z, rng.uniform(6, 11), rng)
-        else:
-            _broadleaf(bm, x, y, z, rng.uniform(5, 9.5), rng)
+    rxf, ryf = O.RING_XY
+    near = [0]
+
+    def plant(px, py, h, allow_near=False):
+        nonlocal count
+        d = math.hypot(px - rxf, py - ryf)
+        if d > radius:
+            return
+        if index.clearance((px, py)) < 1.2:
+            return
+        if sample is not None and _paved(sample(px, py)):
+            return
+        if d < 100.0:
+            if not allow_near or near[0] >= 9:
+                return
+            near[0] += 1
+        _tree(bm, px, py, dem.sample(px, py), h, rng)
         count += 1
+
+    for x, y in data['trees']:
+        plant(x, y, rng.uniform(4.5, 11.0), allow_near=True)
+
     for poly in data['grass']:
         xs = [p[0] for p in poly]
         ys = [p[1] for p in poly]
-        for gx in _frange(min(xs), max(xs), 16.0):
-            for gy in _frange(min(ys), max(ys), 16.0):
+        for gx in _frange(min(xs), max(xs), 17.0):
+            for gy in _frange(min(ys), max(ys), 17.0):
                 px = gx + rng.uniform(-5.0, 5.0)
                 py = gy + rng.uniform(-5.0, 5.0)
-                if not _point_in_poly((px, py), poly):
-                    continue
-                if index.clearance((px, py)) < 1.4:
-                    continue
-                if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) > radius:
-                    continue
-                _broadleaf(bm, px, py, dem.sample(px, py), rng.uniform(4.5, 9), rng)
-                count += 1
+                if _point_in_poly((px, py), poly):
+                    plant(px, py, rng.uniform(4.0, 9.0))
+
     for poly in data['woods']:
         xs = [p[0] for p in poly]
         ys = [p[1] for p in poly]
-        for gx in _frange(min(xs), max(xs), 9.0):
-            for gy in _frange(min(ys), max(ys), 9.0):
-                px = gx + rng.uniform(-3.4, 3.4)
-                py = gy + rng.uniform(-3.4, 3.4)
-                if not _point_in_poly((px, py), poly):
-                    continue
-                if index.clearance((px, py)) < 1.2:
-                    continue
-                if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) > radius:
-                    continue
-                _conifer(bm, px, py, dem.sample(px, py), rng.uniform(7, 13), rng)
-                count += 1
-    # Presidio edge north of Washington St: OSM carries almost no tree nodes here,
-    # so the ground reads as a bare pale slab. Fill unbuilt land with trees.
+        for gx in _frange(min(xs), max(xs), 10.0):
+            for gy in _frange(min(ys), max(ys), 10.0):
+                px = gx + rng.uniform(-4.0, 4.0)
+                py = gy + rng.uniform(-4.0, 4.0)
+                if _point_in_poly((px, py), poly):
+                    plant(px, py, rng.uniform(6.0, 13.0))
+
+    # Presidio edge north of Washington St: stands of trees, not an even scatter,
+    # and never on paved ground.
     cells = set()
     for b in data['buildings']:
         bx = [q[0] for q in b['pts']]
@@ -908,23 +982,25 @@ def build_vegetation(data, dem, mats, index, radius):
         for gx in _frange(min(bx) - 4.0, max(bx) + 4.0, 8.0):
             for gy in _frange(min(by) - 4.0, max(by) + 4.0, 8.0):
                 cells.add((int(gx // 8), int(gy // 8)))
-    rxf, ryf = O.RING_XY
-    fill = 0
-    for gx in _frange(rxf - radius, rxf + radius, 13.0):
-        for gy in _frange(ryf + 22.0, ryf + radius, 13.0):
-            if math.hypot(gx - rxf, gy - ryf) > radius * 0.92:
+    for cxg in _frange(rxf - radius, rxf + radius, 46.0):
+        for cyg in _frange(ryf + 24.0, ryf + radius, 46.0):
+            if math.hypot(cxg - rxf, cyg - ryf) > radius * 0.92:
                 continue
-            px = gx + rng.uniform(-5.0, 5.0)
-            py = gy + rng.uniform(-5.0, 5.0)
-            if (int(px // 8), int(py // 8)) in cells:
+            if rng.random() > 0.42:
                 continue
-            if index.clearance((px, py)) < 3.0:
-                continue
-            if rng.random() > 0.62:
-                continue
-            _conifer(bm, px, py, dem.sample(px, py), rng.uniform(6.5, 12), rng)
-            fill += 1
-    count += fill
+            stand = rng.randint(3, 7)
+            spread = rng.uniform(7.0, 15.0)
+            for _ in range(stand):
+                ang = rng.uniform(0, 2 * math.pi)
+                rad = spread * (rng.random() ** 0.6)
+                px = cxg + math.cos(ang) * rad + rng.uniform(-3, 3)
+                py = cyg + math.sin(ang) * rad + rng.uniform(-3, 3)
+                if (int(px // 8), int(py // 8)) in cells:
+                    continue
+                if index.clearance((px, py)) < 3.5:
+                    continue
+                plant(px, py, rng.uniform(5.0, 13.5))
+
     me = bpy.data.meshes.new('vegetation')
     bm.to_mesh(me)
     bm.free()
@@ -1126,7 +1202,7 @@ def build_cars(roads, dem, mats, index):
 
 def build_ring_and_route(roads, dem, mats):
     z = dem.sample(*O.RING_XY)
-    bpy.ops.mesh.primitive_torus_add(major_radius=11.0, minor_radius=0.55,
+    bpy.ops.mesh.primitive_torus_add(major_radius=11.0, minor_radius=0.85,
                                      major_segments=64, minor_segments=10,
                                      location=(O.RING_XY[0], O.RING_XY[1], z + 0.35))
     ring = bpy.context.object
@@ -1437,7 +1513,7 @@ def main():
     walk_obj, walk_quads = build_sidewalks(data['roads'], dem, mats, index)
     park_obj, park_count = build_parks(data, dem, mats, index)
     city, bstats = build_buildings(data['buildings'], dem, mats, index, radius)
-    veg, tree_count = build_vegetation(data, dem, mats, index, radius)
+    veg, tree_count = build_vegetation(data, dem, mats, index, radius, tex_dir=tex_dir)
     lamps, lamp_count, light_count = build_lamps(data['roads'], dem, mats, index)
     cars, car_count = build_cars(data['roads'], dem, mats, index)
     build_ring_and_route(data['roads'], dem, mats)
