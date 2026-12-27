@@ -40,18 +40,18 @@ SUN_ANGLE_DEG = 7.0
 SUN_ELEV_DEG = 18.0
 SUN_AZIM_DEG = 312.0
 LAMP_K = 2800
-LAMP_W = 16000.0
+LAMP_W = 14000.0
 LAMP_RADIUS = 0.45
 LIT_FRACTION = 0.22
 WIN_K_RANGE = (2700, 3500)
 WIN_STRENGTH_RANGE = (1.5, 4.0)
 EXPOSURE = 0.50
 GLARE_THRESHOLD = 2.0
-GLARE_MIX = -0.70
+GLARE_MIX = -0.62
 GLARE_SIZE = 8
 DISPERSION = 0.005
 VIGNETTE = 0.20
-VOLUME_DENSITY = 0.0003
+VOLUME_DENSITY = 0.00015
 INDIRECT_CLAMP = 7.0
 SAMPLES = 24
 RES_X, RES_Y = 1440, 810
@@ -265,7 +265,7 @@ def build_materials(tex_dir):
     bsdf.inputs['Metallic'].default_value = 0.7
     mats['pole'] = m
 
-    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 2.5)
+    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 1.6)
 
     m = bpy.data.materials.new('car_body')
     nt, bsdf = _node_tree(m)
@@ -897,7 +897,7 @@ def build_lamps(roads, dem, mats, index):
             lamp = bpy.data.lights.new('lamp_%d' % idx, type='SPOT')
             lamp.energy = LAMP_W * (0.75 + 0.5 * ((idx * 37) % 11) / 10.0)
             lamp.color = blackbody_rgb(LAMP_K)
-            lamp.spot_size = math.radians(96)
+            lamp.spot_size = math.radians(112)
             lamp.spot_blend = 0.70
             lamp.shadow_soft_size = 0.28
             ob = bpy.data.objects.new('lamp_%d' % idx, lamp)
