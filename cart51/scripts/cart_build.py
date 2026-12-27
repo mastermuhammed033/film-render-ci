@@ -22,26 +22,26 @@ MATS = ['asphalt', 'sidewalk', 'terrain', 'wall_a', 'wall_b', 'wall_c',
 MI = {name: i for i, name in enumerate(MATS)}
 
 WORLD_HEX = (0x0B / 255.0, 0x12 / 255.0, 0x24 / 255.0)
-WORLD_STRENGTH = 0.20
-SUN_STRENGTH = 0.28
+WORLD_STRENGTH = 0.25
+SUN_STRENGTH = 0.38
 SUN_ANGLE_DEG = 7.0
 SUN_ELEV_DEG = 18.0
 SUN_AZIM_DEG = 312.0
 LAMP_K = 2400
-LAMP_W = 950.0
+LAMP_W = 3000.0
 LAMP_RADIUS = 0.45
 LIT_FRACTION = 0.22
 WIN_K_RANGE = (2700, 3500)
 WIN_STRENGTH_RANGE = (1.5, 4.0)
-EXPOSURE = 0.0
+EXPOSURE = 0.30
 GLARE_THRESHOLD = 2.0
 GLARE_MIX = -0.70
 GLARE_SIZE = 8
 DISPERSION = 0.005
 VIGNETTE = 0.20
-VOLUME_DENSITY = 0.002
+VOLUME_DENSITY = 0.0015
 INDIRECT_CLAMP = 7.0
-SAMPLES = 64
+SAMPLES = 24
 RES_X, RES_Y = 1440, 810
 RING_PIXEL = (750.0, 412.0)
 FOV_V_DEG = 32.0
@@ -185,8 +185,8 @@ def build_materials(tex_dir):
     ramp.location = (-300, -150)
     ramp.inputs['From Min'].default_value = 0.35
     ramp.inputs['From Max'].default_value = 0.65
-    ramp.inputs['To Min'].default_value = 0.30
-    ramp.inputs['To Max'].default_value = 0.58
+    ramp.inputs['To Min'].default_value = 0.22
+    ramp.inputs['To Max'].default_value = 0.46
     nt.links.new(noise.outputs['Fac'], ramp.inputs['Value'])
     nt.links.new(ramp.outputs['Result'], bsdf.inputs['Roughness'])
     mats['asphalt'] = m
@@ -284,7 +284,7 @@ def build_materials(tex_dir):
     bsdf.inputs['Roughness'].default_value = 0.95
     mats['grass'] = m
 
-    mats['gold'] = _emission('gold', (1.0, 0.72, 0.28), 2.2)
+    mats['gold'] = _emission('gold', (1.0, 0.72, 0.28), 0.9)
     mats['ring_red'] = _emission('ring_red', (0.85, 0.05, 0.04), 2.6)
     return mats
 
@@ -715,10 +715,53 @@ def build_vegetation(data, dem, mats, index, radius):
 
 
 # ---------------------------------------------------------------- street props
-MAX_LIGHTS = 30
+MAX_LIGHTS = 55
+
+
+def _beam(bm, a, b, r, mat, sides=6):
+    ax, ay, az = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    L = math.sqrt(ax * ax + ay * ay + az * az) or 1.0
+    ax, ay, az = ax / L, ay / L, az / L
+    ux, uy, uz = (0.0, 0.0, 1.0) if abs(az) < 0.9 else (1.0, 0.0, 0.0)
+    nx = uy * az - uz * ay
+    ny = uz * ax - ux * az
+    nz = ux * ay - uy * ax
+    nl = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+    nx, ny, nz = nx / nl, ny / nl, nz / nl
+    vx = ay * nz - az * ny
+    vy = az * nx - ax * nz
+    vz = ax * ny - ay * nx
+    rings = []
+    for p in (a, b):
+        ring = []
+        for i in range(sides):
+            ang = 2 * math.pi * i / sides
+            ca, sa = math.cos(ang) * r, math.sin(ang) * r
+            ring.append(bm.verts.new((p[0] + nx * ca + vx * sa,
+                                      p[1] + ny * ca + vy * sa,
+                                      p[2] + nz * ca + vz * sa)))
+        rings.append(ring)
+    for i in range(sides):
+        j = (i + 1) % sides
+        f = bm.faces.new((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
+        f.material_index = mat
+        f.normal_update()
+
+
+def _box(bm, cx, cy, cz, sx, sy, sz, mat):
+    hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+    v = [bm.verts.new((cx + x * hx, cy + y * hy, cz + z * hz))
+         for x, y, z in ((-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1),
+                         (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))]
+    for face in ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4),
+                 (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+        f = bm.faces.new([v[i] for i in face])
+        f.material_index = mat
+        f.normal_update()
 
 
 def build_lamps(roads, dem, mats, index):
+    """Pole on the kerb, arm out over the carriageway, lamp under the shade."""
     bm = bmesh.new()
     cands = []
     for road in roads:
@@ -735,39 +778,36 @@ def build_lamps(roads, dem, mats, index):
                 dx, dy = p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]
             L = math.hypot(dx, dy) or 1.0
             nx, ny = -dy / L, dx / L
-            off = road['width'] * 0.5 + 0.75
+            off = road['width'] * 0.5 + 0.9
             px, py = p[0] + nx * off * side, p[1] + ny * off * side
-            if index.clearance((px, py)) < 0.6:
+            if index.clearance((px, py)) < 0.5:
                 continue
-            if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) < 14:
+            if math.hypot(px - O.RING_XY[0], py - O.RING_XY[1]) < 13:
                 continue
-            cands.append((px, py))
+            cands.append((px, py, -nx * side, -ny * side))
     kept = []
-    for p in cands:
-        if all(math.hypot(p[0] - q[0], p[1] - q[1]) > 22 for q in kept):
-            kept.append(p)
-    kept.sort(key=lambda p: math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1]))
+    for c in cands:
+        if all(math.hypot(c[0] - k[0], c[1] - k[1]) > 24 for k in kept):
+            kept.append(c)
+    kept.sort(key=lambda c: math.hypot(c[0] - O.RING_XY[0], c[1] - O.RING_XY[1]))
     lights = 0
-    for idx, (px, py) in enumerate(kept):
+    for idx, (px, py, dx, dy) in enumerate(kept):
         z = dem.sample(px, py)
-        _cyl(bm, px, py, z, 0.11, 6.4, MI['pole'], 6)
-        _cyl(bm, px, py, z + 6.4, 0.06, 0.35, MI['pole'], 5)
-        fi = bm.verts.new((px, py, z + 6.6))
-        ring = [bm.verts.new((px + 0.26 * math.cos(2 * math.pi * i / 6),
-                              py + 0.26 * math.sin(2 * math.pi * i / 6), z + 6.45))
-                for i in range(6)]
-        for i in range(6):
-            f = bm.faces.new((ring[i], ring[(i + 1) % 6], fi))
-            f.material_index = MI['glow']
+        top = z + 6.3
+        _cyl(bm, px, py, z, 0.105, 6.3, MI['pole'], 6)
+        fx, fy = px + dx * 1.55, py + dy * 1.55
+        _beam(bm, (px, py, top - 0.05), (fx, fy, top + 0.12), 0.045, MI['pole'])
+        _box(bm, fx, fy, top + 0.06, 0.62, 0.30, 0.13, MI['glow'])
+        _box(bm, fx, fy, top + 0.17, 0.70, 0.34, 0.10, MI['pole'])
         if idx < MAX_LIGHTS:
             lamp = bpy.data.lights.new('lamp_%d' % idx, type='SPOT')
             lamp.energy = LAMP_W
             lamp.color = blackbody_rgb(LAMP_K)
-            lamp.spot_size = math.radians(78)
-            lamp.spot_blend = 0.65
+            lamp.spot_size = math.radians(105)
+            lamp.spot_blend = 0.55
             lamp.shadow_soft_size = LAMP_RADIUS
             ob = bpy.data.objects.new('lamp_%d' % idx, lamp)
-            ob.location = (px, py, z + 6.4)
+            ob.location = (fx, fy, top - 0.02)
             bpy.context.collection.objects.link(ob)
             lights += 1
     me = bpy.data.meshes.new('lamps')
@@ -881,7 +921,7 @@ def build_ring_and_route(roads, dem, mats):
                if math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1]) < 200]
         if len(seg) > 3:
             bm = bmesh.new()
-            left, right = O.ribbon(seg, 1.6)
+            left, right = O.ribbon(seg, 1.3)
             vl = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.12)) for p in left]
             vr = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.12)) for p in right]
             for i in range(len(seg) - 1):

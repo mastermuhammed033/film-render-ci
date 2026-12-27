@@ -9,10 +9,10 @@ what was used.
 | item | spec | used |
 | --- | --- | --- |
 | World colour | `#0B1224` / `#101A33` | `#0B1224` (sRGB, converted to linear) |
-| World strength | 0.08 - 0.25 | 0.20 |
-| World volume | Principled Volume 0.001 - 0.003 | 0.002, colour (0.72, 0.80, 1.0), anisotropy 0.35 |
-| Moon (Sun lamp) | blue, elevation 15-25 deg, strength 0.15-0.4, angle 5-10 deg | elevation 18 deg, azimuth 312 deg (NW), strength 0.28, angle 7 deg, colour (0.55, 0.68, 1.0) |
-| Street lamps | Point/Spot down, Blackbody 2200-2800 K, radius 0.3-0.8 m | Spot, 2400 K, 950 W, spot size 78 deg, blend 0.65, radius 0.45 m, 6.4 m pole, 30 real lights of 241 fixtures |
+| World strength | 0.08 - 0.25 | 0.25 |
+| World volume | Principled Volume 0.001 - 0.003 | 0.0015, colour (0.72, 0.80, 1.0), anisotropy 0.35 |
+| Moon (Sun lamp) | blue, elevation 15-25 deg, strength 0.15-0.4, angle 5-10 deg | elevation 18 deg, azimuth 312 deg (NW), strength 0.38, angle 7 deg, colour (0.55, 0.68, 1.0) |
+| Street lamps | Point/Spot down, Blackbody 2200-2800 K, radius 0.3-0.8 m | Spot, 2400 K, 3000 W, spot size 105 deg, blend 0.55, radius 0.45 m, 6.3 m pole with a 1.55 m arm over the carriageway, 55 real lights of 223 fixtures |
 | Lit windows | 2700-3500 K, emission strength 1.5-4.0, 70-85 % off | 2700-3500 K, strength 1.5-4.0, 22 % lit (78 % off) |
 
 ## Colour management
@@ -21,7 +21,7 @@ what was used.
 | --- | --- | --- |
 | View transform | AgX | AgX |
 | Look | AgX Medium High Contrast (or Base) | AgX - Medium High Contrast |
-| Exposure | -0.5 - +0.5 | 0.0 |
+| Exposure | -0.5 - +0.5 | +0.30 |
 | Gamma | 1.0 | 1.0 |
 
 ## Compositor
@@ -38,7 +38,7 @@ what was used.
 | item | spec | used |
 | --- | --- | --- |
 | Engine | Cycles CPU | Cycles, device CPU |
-| Samples | - | 64, adaptive threshold 0.02 |
+| Samples | 24 | 24, adaptive threshold 0.02 |
 | Denoiser | OpenImageDenoise + Albedo/Normal | OIDN, input passes RGB_ALBEDO_NORMAL, prefilter ACCURATE |
 | Indirect clamp | 5.0-10.0 | 7.0 |
 | Bounces | - | total 8, diffuse 3, glossy 3, transmission 2, volume 1 |

@@ -14,7 +14,7 @@ on:
     inputs:
       samples:
         description: Cycles samples
-        default: '64'
+        default: '24'
       radius:
         description: Scene radius in metres
         default: '900'
@@ -54,7 +54,7 @@ jobs:
             --tex cart51/data/tex \
             --out /tmp/cart51.blend \
             --radius "${{ inputs.radius || '900' }}" \
-            --samples "${{ inputs.samples || '64' }}" 2>&1 | tee /tmp/build.log
+            --samples "${{ inputs.samples || '24' }}" 2>&1 | tee /tmp/build.log
           grep -E '^STATS' /tmp/build.log || true
 
       - name: Render still and 3x crop
@@ -63,7 +63,7 @@ jobs:
           blender -b /tmp/cart51.blend --python cart51/scripts/render_still.py -- \
             --out cart51/renders \
             --tag "${{ inputs.tag || 'v1' }}" \
-            --samples "${{ inputs.samples || '64' }}" 2>&1 | tee /tmp/render.log
+            --samples "${{ inputs.samples || '24' }}" 2>&1 | tee /tmp/render.log
           grep -E 'RENDER_REPORT' /tmp/render.log || true
           ls -la cart51/renders
 
