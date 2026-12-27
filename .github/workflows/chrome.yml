@@ -1,0 +1,103 @@
+name: chrome
+
+# Headless Chrome / WebGL frame render. The page decides what frame N looks like;
+# this repository only carries the runner plumbing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Page URL (frame is appended as ?frame=N&capture=1)
+        required: true
+      start_frame:
+        description: First frame
+        required: true
+        default: "1"
+      end_frame:
+        description: Last frame
+        required: true
+        default: "10"
+      chunk_size:
+        description: Frames per matrix job
+        default: "10"
+      max_jobs:
+        description: Maximum matrix jobs
+        default: "20"
+      dest:
+        description: Destination label for private storage
+        required: true
+      width:
+        description: Viewport width
+        default: "1920"
+      height:
+        description: Viewport height
+        default: "1080"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chrome-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: split
+        run: |
+          python3 scripts/split_range.py \
+            --start "${{ inputs.start_frame }}" \
+            --end "${{ inputs.end_frame }}" \
+            --chunk "${{ inputs.chunk_size }}" \
+            --max-jobs "${{ inputs.max_jobs }}"
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install renderer
+        run: npm install --silent puppeteer > /tmp/npm.log 2>&1
+
+      - name: Render frames ${{ matrix.start }}-${{ matrix.end }}
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/out
+          start=$(date +%s.%N)
+          for f in $(seq "${{ matrix.start }}" "${{ matrix.end }}"); do
+            node scripts/chrome_frame.js "$BASE_URL" "$f" "/tmp/out/frame_${f}.png" > /tmp/frame.log 2>&1 || {
+              echo "frame $f failed" >&2; tail -c 2000 /tmp/frame.log >&2; exit 1; }
+          done
+          end=$(date +%s.%N)
+          spf=$(python3 -c "print(f'{($end-$start)/${{ matrix.count }}:.2f}')")
+          echo "TIMING job=${{ matrix.index }} frames=${{ matrix.count }} wall_s=$(python3 -c "print(f'{$end-$start:.2f}')") sec_per_frame=$spf"
+
+      - name: Hand off frames to private storage
+        env:
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+        run: |
+          if [ -n "${RCLONE_CONF_B64:-}" ]; then
+            ./scripts/upload.sh /tmp/out "${{ inputs.dest }}"
+          else
+            echo "no private destination configured; frames stay in the runner and are discarded"
+          fi
+
+      - name: Clean up
+        if: always()
+        run: rm -rf /tmp/out /tmp/frame.log /tmp/npm.log
