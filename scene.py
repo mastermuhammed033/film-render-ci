@@ -34,11 +34,11 @@ scene.cycles.samples = SAMPLES
 scene.cycles.use_denoising = True
 scene.cycles.denoiser = "OPENIMAGEDENOISE"
 scene.cycles.use_adaptive_sampling = True
-scene.cycles.adaptive_threshold = 0.02
+scene.cycles.adaptive_threshold = 0.03
 scene.cycles.adaptive_min_samples = 8
 scene.cycles.max_bounces = 4
-scene.cycles.diffuse_bounces = 2
-scene.cycles.glossy_bounces = 2
+scene.cycles.diffuse_bounces = 1
+scene.cycles.glossy_bounces = 1
 scene.cycles.transmission_bounces = 0
 scene.cycles.volume_bounces = 0
 scene.cycles.caustics_reflective = False
@@ -52,7 +52,7 @@ scene.render.use_crop_to_border = False
 scene.render.image_settings.file_format = "PNG"
 scene.view_settings.view_transform = "AgX"
 scene.view_settings.look = "AgX - Punchy"
-scene.view_settings.exposure = 0.0
+scene.view_settings.exposure = 0.6
 
 # ---------------------------------------------------------------- world
 # camera sees a real night sky (dikhololo, very low strength = backdrop only);
@@ -68,7 +68,7 @@ mix = nt.nodes.new("ShaderNodeMixShader")
 lp = nt.nodes.new("ShaderNodeLightPath")
 
 bg_sky = nt.nodes.new("ShaderNodeBackground")
-bg_sky.inputs[1].default_value = 0.35
+bg_sky.inputs[1].default_value = 0.45
 sky_path = os.path.join(ASSETS, "dikhololo_night_2k.hdr")
 if os.path.exists(sky_path):
     env = nt.nodes.new("ShaderNodeTexEnvironment")
@@ -228,9 +228,8 @@ def asphalt_material():
         bump.inputs["Distance"].default_value = 0.03
         l.new(tex.outputs["Color"], bump.inputs["Height"])
         l.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
-    bsdf.inputs["Specular IOR Level"].default_value = 0.6
-    bsdf.inputs["Coat Weight"].default_value = 0.4
-    bsdf.inputs["Coat Roughness"].default_value = 0.12
+    bsdf.inputs["Specular IOR Level"].default_value = 1.0
+    bsdf.inputs["Coat Weight"].default_value = 0.0
     return m
 
 ASPHALT = asphalt_material()
@@ -363,7 +362,7 @@ print("PROBE glbs", list(glbs.keys()))
 order = ["rowhouse_stoop", "rowhouse_bay", "house_v2_victorian", "rowhouse_corner",
          "house_v2_edwardian", "rowhouse_garage", "house_v2_brick", "rowhouse_bay",
          "house_v2_gable", "rowhouse_stoop", "rowhouse_bay", "house_v2_victorian",
-         "rowhouse_corner", "house_v2_edwardian", "rowhouse_stoop", "rowhouse_bay"]
+         "rowhouse_corner", "house_v2_edwardian", "rowhouse_stoop", "rowhouse_bay"][:8]
 
 s_cursor = -26.0
 placed = 0
@@ -565,9 +564,9 @@ head = Vector((lamp_plan.x - SIDE.x * arm_len, lamp_plan.y - SIDE.y * arm_len, P
 
 ld = bpy.data.lights.new("sodium", type="SPOT")
 ld.color = (1.0, 0.60, 0.24)
-ld.energy = 12000.0
+ld.energy = 26000.0
 ld.shadow_soft_size = 0.18
-ld.spot_size = math.radians(65)
+ld.spot_size = math.radians(38)
 ld.spot_blend = 0.85
 light = bpy.data.objects.new("sodium", ld)
 bpy.context.collection.objects.link(light)
@@ -578,8 +577,8 @@ light.rotation_quaternion = aim.to_track_quat("-Z", "Y")
 
 bulb_mat = principled("bulb", (1.0, 0.7, 0.4), 0.4)
 bb = bulb_mat.node_tree.nodes["Principled BSDF"]
-bb.inputs["Emission Color"].default_value = (1.0, 0.62, 0.26, 1)
-bb.inputs["Emission Strength"].default_value = 40.0
+bb.inputs["Emission Color"].default_value = (1.0, 0.639, 0.278, 1)
+bb.inputs["Emission Strength"].default_value = 4.5
 # the lamp's own spill, so the pole and arm read against the black
 pd = bpy.data.lights.new("spill", type="POINT")
 pd.energy = 140.0
@@ -597,7 +596,12 @@ po2 = bpy.data.objects.new("shaft", pt2)
 bpy.context.collection.objects.link(po2)
 po2.location = Vector((lamp_plan.x - SIDE.x * 0.42, lamp_plan.y - SIDE.y * 0.42, POLE_H - 0.35))
 
-bpy.ops.mesh.primitive_uv_sphere_add(radius=0.20, location=head)
+# the fixture: a shallow metal shade sitting over the bulb
+bpy.ops.mesh.primitive_cone_add(radius1=0.42, radius2=0.10, depth=0.22,
+                                location=(head.x, head.y, head.z + 0.20))
+shade = bpy.context.object
+shade.data.materials.append(METAL)
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.13, location=head)
 bpy.context.object.data.materials.append(bulb_mat)
 
 # ---------------------------------------------------------------- lit windows on the facades
@@ -846,7 +850,7 @@ vol.node_tree.links.new(pv.outputs[0], vn["Material Output"].inputs["Volume"])
 haze.data.materials.append(vol)
 
 # ---------------------------------------------------------------- camera (built, not guessed)
-D_CAM = 20.0
+D_CAM = 14.0
 cam_data = bpy.data.cameras.new("cam")
 cam_data.lens = 35.0
 cam_data.sensor_width = 36.0
@@ -862,7 +866,7 @@ cam_plan = Vector((cab_c.x, cab_c.y, 0)) - AXIS * D_CAM + SIDE * LAT
 look_plan = INTER + AXIS * 20.0 + SIDE * 1.4
 look = Vector((look_plan.x, look_plan.y, 0.0))
 cam.location = Vector((cam_plan.x, cam_plan.y, 1.50))
-look.z = roof - 0.15
+look.z = roof + 1.15
 fwd = (look - Vector(cam.location)).normalized()
 cam.rotation_mode = "QUATERNION"
 cam.rotation_quaternion = fwd.to_track_quat("-Z", "Y")
