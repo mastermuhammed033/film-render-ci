@@ -1260,7 +1260,7 @@ if ANIM:
     _start = cam.location.copy()
     cam.keyframe_insert("location", frame=1)
     cam.keyframe_insert("rotation_euler", frame=1)
-    cam.location = _start + fwd * 3.0
+    cam.location = _start + fwd * 2.2
     cam.keyframe_insert("location", frame=FR_END)
     cam.keyframe_insert("rotation_euler", frame=FR_END)
     for _fc in cam.animation_data.action.fcurves:
@@ -1273,18 +1273,19 @@ if ANIM:
             _nm.strength = 0.0052          # ~0.3 deg of handheld drift
             _nm.scale = 70.0
             _nm.phase = random.uniform(0, 100)
-    print("PROBE anim push 3m handheld 0.3deg")
+    print("PROBE anim push 2.2m handheld 0.3deg")
     # lamp: irregular +-4% flicker, a new value every 3-5 frames
     random.seed(23)
     _f = 1
     while _f <= FR_END:
-        ld.energy = LAMP_E * random.uniform(0.96, 1.04)
+        _ramp = 1.0 - 0.12 * ((_f - 1) / max(FR_END - 1, 1))   # the sodium settles: 100% -> 88%
+        ld.energy = LAMP_E * _ramp * random.uniform(0.96, 1.04)
         ld.keyframe_insert("energy", frame=_f)
         _f += random.randint(3, 5)
     for _fc in ld.animation_data.action.fcurves:
         for _kp in _fc.keyframe_points:
             _kp.interpolation = "LINEAR"
-    print("PROBE anim lamp flicker 4pct")
+    print("PROBE anim lamp flicker 4pct + 100->88pct ramp")
     # grain: a new offset every frame
     _off = _gn.inputs["Offset"]
     random.seed(97)

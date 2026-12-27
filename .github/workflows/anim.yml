@@ -19,7 +19,7 @@ on:
         default: "1440x810"
       samples:
         description: Cycles samples
-        default: "12"
+        default: "24"
       fps:
         description: Output frame rate
         default: "24"
@@ -79,7 +79,7 @@ jobs:
             --assets /tmp/private/assets \
             --out /tmp/out \
             --res "${{ inputs.res || '1440x810' }}" \
-            --samples "${{ inputs.samples || '12' }}" \
+            --samples "${{ inputs.samples || '24' }}" \
             --frames "$START-$END" \
             --anim --frameend "$TOTAL" > /tmp/render.log 2>&1 || { tail -60 /tmp/render.log; exit 1; }
           grep -E 'PROBE (anim|grain|frametime)' /tmp/render.log | tail -20 || true
