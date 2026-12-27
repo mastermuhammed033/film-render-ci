@@ -40,7 +40,7 @@ SUN_ANGLE_DEG = 7.0
 SUN_ELEV_DEG = 18.0
 SUN_AZIM_DEG = 312.0
 LAMP_K = 2800
-LAMP_W = 9000.0
+LAMP_W = 16000.0
 LAMP_RADIUS = 0.45
 LIT_FRACTION = 0.22
 WIN_K_RANGE = (2700, 3500)
@@ -1088,7 +1088,7 @@ def setup_sun(scn):
     ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.collection.objects.link(ob)
     glow = bpy.data.lights.new('skyglow', type='SUN')
-    glow.energy = 0.62
+    glow.energy = 0.70
     glow.angle = math.radians(35)
     glow.color = (0.86, 0.90, 1.0)
     g = bpy.data.objects.new('skyglow', glow)
@@ -1198,8 +1198,8 @@ def setup_compositor(scn):
     mix.inputs[0].default_value = VIGNETTE
     defocus = nt.nodes.new('CompositorNodeDefocus')
     defocus.location = (400, -240)
-    for attr, val in (('use_zbuffer', True), ('f_stop', 0.6), ('blur_max', 6.0),
-                      ('threshold', 6.0), ('use_gamma_correction', False)):
+    for attr, val in (('use_zbuffer', True), ('f_stop', 2.5), ('blur_max', 1.6),
+                      ('threshold', 9.0), ('use_gamma_correction', False)):
         if hasattr(defocus, attr):
             setattr(defocus, attr, val)
     comp = nt.nodes.new('CompositorNodeComposite')
