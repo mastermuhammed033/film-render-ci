@@ -24,7 +24,7 @@ SUN_E = float(arg("--sun", "0.06"))
 SUN_EL = float(arg("--sunel", "35"))
 SKYDARK = float(arg("--skydark", "0.11"))
 ASPH = float(arg("--asph", "0.38"))
-LAMP_E = float(arg("--lamp", "97500"))
+LAMP_E = float(arg("--lamp", "70000"))
 LAMP_SZ = float(arg("--lampsize", "34"))
 DBGLIGHT = "--dbglight" in argv
 os.makedirs(OUT, exist_ok=True)
@@ -112,9 +112,9 @@ _skysep = nt.nodes.new("ShaderNodeSeparateXYZ")
 nt.links.new(_skyc.outputs["Window"], _skysep.inputs[0])
 _skyramp = nt.nodes.new("ShaderNodeValToRGB")
 _skyramp.color_ramp.elements[0].position = 0.35
-_skyramp.color_ramp.elements[0].color = (0.031, 0.038, 0.049, 1)   # 1A1D22 lifted for AgX
+_skyramp.color_ramp.elements[0].color = (0.022, 0.027, 0.035, 1)   # 1A1D22 lifted for AgX
 _skyramp.color_ramp.elements[1].position = 0.95
-_skyramp.color_ramp.elements[1].color = (0.062, 0.075, 0.101, 1)   # 232830 lifted for AgX
+_skyramp.color_ramp.elements[1].color = (0.045, 0.055, 0.073, 1)   # 232830 lifted for AgX
 nt.links.new(_skysep.outputs["Y"], _skyramp.inputs["Fac"])
 nt.links.new(_skyramp.outputs["Color"], bg_dark.inputs[0])
 bg_dark.inputs[1].default_value = 1.0
@@ -478,10 +478,25 @@ if cab:
     stripe = bpy.data.materials.new("checker_stripe")
     stripe.use_nodes = True
     _sb = stripe.node_tree.nodes["Principled BSDF"]
-    _chk = stripe.node_tree.nodes.new("ShaderNodeTexChecker")
-    _chk.inputs["Scale"].default_value = 44.0
     _tc = stripe.node_tree.nodes.new("ShaderNodeTexCoord")
-    stripe.node_tree.links.new(_tc.outputs["Object"], _chk.inputs["Vector"])
+    _ssp = stripe.node_tree.nodes.new("ShaderNodeSeparateXYZ")
+    stripe.node_tree.links.new(_tc.outputs["Object"], _ssp.inputs[0])
+    _smx = stripe.node_tree.nodes.new("ShaderNodeMath")
+    _smx.operation = "MULTIPLY"
+    _smx.inputs[1].default_value = 21.5      # ~20 cm squares along a 4.3 m flank
+    stripe.node_tree.links.new(_ssp.outputs["X"], _smx.inputs[0])
+    _smy = stripe.node_tree.nodes.new("ShaderNodeMath")
+    _smy.operation = "MULTIPLY"
+    _smy.inputs[1].default_value = 0.65      # one row across a 13 cm band
+    stripe.node_tree.links.new(_ssp.outputs["Y"], _smy.inputs[0])
+    _scb = stripe.node_tree.nodes.new("ShaderNodeCombineXYZ")
+    stripe.node_tree.links.new(_smx.outputs[0], _scb.inputs["X"])
+    stripe.node_tree.links.new(_smy.outputs[0], _scb.inputs["Y"])
+    _chk = stripe.node_tree.nodes.new("ShaderNodeTexChecker")
+    _chk.inputs["Scale"].default_value = 1.0
+    _chk.inputs["Color1"].default_value = (0.88, 0.86, 0.80, 1)
+    _chk.inputs["Color2"].default_value = (0.008, 0.008, 0.010, 1)
+    stripe.node_tree.links.new(_scb.outputs[0], _chk.inputs["Vector"])
     stripe.node_tree.links.new(_chk.outputs["Color"], _sb.inputs["Base Color"])
     _sb.inputs["Roughness"].default_value = 0.5
     _sb.inputs["Metallic"].default_value = 0.1
@@ -568,64 +583,9 @@ if cab:
             elif low == "car body":
                 b.inputs["Base Color"].default_value = (*TAXI, 1)
                 b.inputs["Metallic"].default_value = 0.15
-                b.inputs["Roughness"].default_value = 0.25
+                b.inputs["Roughness"].default_value = 0.35
                 b.inputs["Specular IOR Level"].default_value = 0.35
-                # beltline: one thin strip (~12 cm) at mid-height, from the front
-                # door to the rear door, 12 checks over that span in 2 rows
-                _n = m.node_tree.nodes
-                _l = m.node_tree.links
-                _gen = _n.new("ShaderNodeTexCoord")
-                _sep = _n.new("ShaderNodeSeparateXYZ")
-                _l.new(_gen.outputs["Generated"], _sep.inputs[0])
-                _v = _n.new("ShaderNodeMath")
-                _v.operation = "SUBTRACT"
-                _v.inputs[1].default_value = 0.5
-                _l.new(_sep.outputs["Z"], _v.inputs[0])
-                _va = _n.new("ShaderNodeMath")
-                _va.operation = "ABSOLUTE"
-                _l.new(_v.outputs[0], _va.inputs[0])
-                _zband = _n.new("ShaderNodeMath")
-                _zband.operation = "LESS_THAN"
-                _zband.inputs[1].default_value = 0.04
-                _l.new(_va.outputs[0], _zband.inputs[0])
-                _xa = _n.new("ShaderNodeMath")
-                _xa.operation = "GREATER_THAN"
-                _xa.inputs[1].default_value = 0.22
-                _l.new(_sep.outputs["X"], _xa.inputs[0])
-                _xb = _n.new("ShaderNodeMath")
-                _xb.operation = "LESS_THAN"
-                _xb.inputs[1].default_value = 0.78
-                _l.new(_sep.outputs["X"], _xb.inputs[0])
-                _xband = _n.new("ShaderNodeMath")
-                _xband.operation = "MULTIPLY"
-                _l.new(_xa.outputs[0], _xband.inputs[0])
-                _l.new(_xb.outputs[0], _xband.inputs[1])
-                _mask = _n.new("ShaderNodeMath")
-                _mask.operation = "MULTIPLY"
-                _l.new(_zband.outputs[0], _mask.inputs[0])
-                _l.new(_xband.outputs[0], _mask.inputs[1])
-                _mx = _n.new("ShaderNodeMath")
-                _mx.operation = "MULTIPLY"
-                _mx.inputs[1].default_value = 21.4      # 12 checks over the 0.56 span
-                _l.new(_sep.outputs["X"], _mx.inputs[0])
-                _mz = _n.new("ShaderNodeMath")
-                _mz.operation = "MULTIPLY"
-                _mz.inputs[1].default_value = 25.0      # 2 rows over the 0.08 band
-                _l.new(_sep.outputs["Z"], _mz.inputs[0])
-                _cmb = _n.new("ShaderNodeCombineXYZ")
-                _l.new(_mx.outputs[0], _cmb.inputs["X"])
-                _l.new(_mz.outputs[0], _cmb.inputs["Z"])
-                _chk = _n.new("ShaderNodeTexChecker")
-                _chk.inputs["Scale"].default_value = 1.0
-                _chk.inputs["Color1"].default_value = (0.88, 0.86, 0.80, 1)
-                _chk.inputs["Color2"].default_value = (0.012, 0.012, 0.014, 1)
-                _l.new(_cmb.outputs[0], _chk.inputs["Vector"])
-                _mix = _n.new("ShaderNodeMix")
-                _mix.data_type = "RGBA"
-                _l.new(_mask.outputs[0], _mix.inputs[0])
-                _mix.inputs[6].default_value = (*TAXI, 1)
-                _l.new(_chk.outputs["Color"], _mix.inputs[7])
-                _l.new(_mix.outputs[2], b.inputs["Base Color"])
+                # one belt only: the stripe mesh on each flank carries the checker
                 kind = "taxi-body"
             elif "velg" in low:
                 b.inputs["Base Color"].default_value = (*hexc("D8D8D8"), 1)
@@ -1062,17 +1022,19 @@ _tb.inputs["Roughness"].default_value = 0.95
 _tb.inputs["Specular IOR Level"].default_value = 0.1
 random.seed(11)
 _ntr = 0
-for _i in range(46):
-    _lat = -90.0 + (_i / 45.0) * 180.0 + random.uniform(-2.0, 2.0)
+_lat = -110.0
+while _lat < 110.0:
     _dist = random.uniform(120.0, 180.0)
-    _h = random.uniform(6.0, 10.0)
-    _r = random.uniform(1.6, 2.8)
+    _h = random.uniform(5.0, 12.0)
+    _r = random.uniform(1.25, 2.0)
     _pp = INTER + AXIS * _dist + SIDE * _lat
     bpy.ops.mesh.primitive_cone_add(vertices=7, radius1=_r, radius2=0.0, depth=_h,
                                     location=(_pp.x, _pp.y, _h / 2))
     _to = bpy.context.object
+    _to.rotation_euler = (0, 0, random.uniform(0, math.tau))
     _to.data.materials.append(_tree_mat)
     _ntr += 1
+    _lat += random.uniform(0.5, 1.8)
 print("PROBE trees", _ntr)
 
 # ---------------------------------------------------------------- moon + moonlight
@@ -1153,6 +1115,18 @@ if CABCLOSE and cab:
     cam_data.dof.use_dof = False
     print("PROBE cabcloseup cam (%.1f,%.1f,%.1f)" % (cam.location.x, cam.location.y, cam.location.z))
 
+# ---------------------------------------------------------------- lit-window audit
+_lit = [o for o in bpy.context.scene.objects
+        if o.type == "MESH" and any(sl.material and "lit" in sl.material.name.lower() for sl in o.material_slots)]
+print("PROBE litwin count", len(_lit))
+# a lit window on a house far enough down the street reads as a rectangle
+# floating in the sky: keep only the ones whose facade is actually in shot
+for _o in list(_lit):
+    _c = _o.matrix_world.translation
+    if (Vector(cam.location) - _c).length > 25.0:
+        print("PROBE litwin drop", _o.name)
+        bpy.data.objects.remove(_o, do_unlink=True)
+
 CLOSEUP = "--closeup" in argv
 if CLOSEUP:
     _cu = INTER + AXIS * 6.0 + SIDE * (HOUSE_FACADE - 7.0)
@@ -1215,7 +1189,7 @@ print("PROBE rl outs", [o.name for o in _rl.outputs])
 _dz = next((o for o in _rl.outputs if o.name in ("Depth", "Z", "Mist")), _rl.outputs[0])
 print("PROBE depth socket", _dz.name)
 ct.links.new(_dz, _dep.inputs[0])
-_dep.inputs[1].default_value = 40.0
+_dep.inputs[1].default_value = 80.0
 _dep.inputs[2].default_value = 300.0
 _dep.inputs[3].default_value = 0.0
 _dep.inputs[4].default_value = 0.92
@@ -1223,7 +1197,7 @@ _fog = ct.nodes.new("CompositorNodeMixRGB")
 _fog.blend_type = "MIX"
 ct.links.new(_dep.outputs[0], _fog.inputs[0])
 ct.links.new(_gl.outputs["Image"], _fog.inputs[1])
-_fog.inputs[2].default_value = (0.028, 0.034, 0.045, 1)   # #1A1D22 lifted for AgX
+_fog.inputs[2].default_value = (0.0037, 0.0048, 0.0062, 1)   # #0A0C0F
 print("PROBE distance fog on")
 _vmul = ct.nodes.new("CompositorNodeMixRGB")
 _vmul.blend_type = "MULTIPLY"
