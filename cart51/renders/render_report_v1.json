@@ -1,6 +1,6 @@
 {
-  "render_seconds": 109.5,
-  "crop_seconds": 99.1,
+  "render_seconds": 146.9,
+  "crop_seconds": 133.6,
   "samples": 24,
   "denoiser": "OPENIMAGEDENOISE",
   "denoising_input_passes": "RGB_ALBEDO_NORMAL",
@@ -8,7 +8,7 @@
     1440,
     810
   ],
-  "peak_memory_mb": 2405.4,
+  "peak_memory_mb": 2404.2,
   "counts": {
     "objects": 129,
     "meshes": 11,
