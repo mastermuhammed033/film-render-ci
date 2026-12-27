@@ -56,7 +56,7 @@ jobs:
     outputs:
       matrix: ${{ steps.split.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: split
         run: |
           python3 scripts/split_range.py \
@@ -74,7 +74,7 @@ jobs:
       max-parallel: 20
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Cache Blender tarball
         uses: actions/cache@v4
@@ -104,13 +104,13 @@ jobs:
           esac
 
           if [[ "$url" == *.zip ]]; then
-            curl -fsSL --retry 3 "${auth[@]}" "$url" -o /tmp/scene.zip
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "${auth[@]}" "$url" -o /tmp/scene.zip
             mkdir -p /tmp/scene && unzip -q /tmp/scene.zip -d /tmp/scene
             found=$(find /tmp/scene -name '*.blend' | head -1)
             [ -n "$found" ] || { echo "no .blend inside the archive" >&2; exit 1; }
             cp "$found" "$SCENE_NAME"
           else
-            curl -fsSL --retry 3 "${auth[@]}" "$url" -o "$SCENE_NAME"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "${auth[@]}" "$url" -o "$SCENE_NAME"
           fi
           echo "scene bytes: $(stat -c%s "$SCENE_NAME")"
 
