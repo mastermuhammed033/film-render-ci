@@ -28,7 +28,7 @@ SUN_ANGLE_DEG = 7.0
 SUN_ELEV_DEG = 18.0
 SUN_AZIM_DEG = 312.0
 LAMP_K = 2800
-LAMP_W = 10000.0
+LAMP_W = 15000.0
 LAMP_RADIUS = 0.45
 LIT_FRACTION = 0.22
 WIN_K_RANGE = (2700, 3500)
@@ -39,7 +39,7 @@ GLARE_MIX = -0.70
 GLARE_SIZE = 8
 DISPERSION = 0.005
 VIGNETTE = 0.20
-VOLUME_DENSITY = 0.0005
+VOLUME_DENSITY = 0.0003
 INDIRECT_CLAMP = 7.0
 SAMPLES = 24
 RES_X, RES_Y = 1440, 810
@@ -211,7 +211,7 @@ def build_materials(tex_dir):
         mats[key] = m
 
     m = bpy.data.materials.new('roof_tar')
-    _textured(m, tex_dir, 'asphalt_02', 0.55, tint=(0.55, 0.55, 0.58),
+    _textured(m, tex_dir, 'asphalt_02', 0.55, tint=(0.80, 0.80, 0.84),
               normal_strength=0.6)
     mats['roof_tar'] = m
 
@@ -242,7 +242,7 @@ def build_materials(tex_dir):
     bsdf.inputs['Metallic'].default_value = 0.7
     mats['pole'] = m
 
-    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 7.0)
+    mats['glow'] = _emission('glow', blackbody_rgb(LAMP_K), 4.0)
 
     m = bpy.data.materials.new('car_body')
     nt, bsdf = _node_tree(m)
@@ -284,7 +284,7 @@ def build_materials(tex_dir):
     bsdf.inputs['Roughness'].default_value = 0.95
     mats['grass'] = m
 
-    mats['gold'] = _emission('gold', (1.0, 0.72, 0.28), 0.35)
+    mats['gold'] = _emission('gold', (1.0, 0.72, 0.28), 0.16)
     mats['ring_red'] = _emission('ring_red', (0.85, 0.05, 0.04), 2.6)
     return mats
 
@@ -809,7 +809,7 @@ def build_lamps(roads, dem, mats, index):
             lamp = bpy.data.lights.new('lamp_%d' % idx, type='SPOT')
             lamp.energy = LAMP_W
             lamp.color = blackbody_rgb(LAMP_K)
-            lamp.spot_size = math.radians(132)
+            lamp.spot_size = math.radians(104)
             lamp.spot_blend = 0.70
             lamp.shadow_soft_size = LAMP_RADIUS
             ob = bpy.data.objects.new('lamp_%d' % idx, lamp)
@@ -927,7 +927,7 @@ def build_ring_and_route(roads, dem, mats):
                if math.hypot(p[0] - O.RING_XY[0], p[1] - O.RING_XY[1]) < 200]
         if len(seg) > 3:
             bm = bmesh.new()
-            left, right = O.ribbon(seg, 1.0)
+            left, right = O.ribbon(seg, 0.7)
             vl = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.12)) for p in left]
             vr = [bm.verts.new((p[0], p[1], dem.sample(p[0], p[1]) + 0.12)) for p in right]
             for i in range(len(seg) - 1):
@@ -1000,7 +1000,7 @@ def setup_sun(scn):
     ob.rotation_euler = (-pos).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.collection.objects.link(ob)
     glow = bpy.data.lights.new('skyglow', type='SUN')
-    glow.energy = 0.46
+    glow.energy = 0.34
     glow.angle = math.radians(35)
     glow.color = (0.86, 0.90, 1.0)
     g = bpy.data.objects.new('skyglow', glow)
