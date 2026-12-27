@@ -93,3 +93,14 @@ at the top) and what the last run measured.
 | Font | Cairo (SIL OFL), Arabic shaped by Pillow + Raqm |
 | Scale bar | 100 m = 326 px at the ring (0.3072 m/px) |
 | Compositing | overlay PNG alpha-composited after the render, no resampling |
+
+## Aerial imagery
+
+| item | value |
+| --- | --- |
+| Source | NAIP via USGS The National Map (`imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage`) |
+| Licence | public domain (USDA NAIP, US Government work) |
+| Extent | bbox -122.4672, 37.7807 to -122.4468, 37.7969 (1.9 x 1.9 km), Web Mercator, 3000 x 3000 px (~0.63 m/px) |
+| Use | planar world-XY projection: ground, roads, sidewalks, parks and every roof sample their real pixels |
+| Night grade | multiply (0.52, 0.55, 0.64) + HSV saturation 0.50 / value 0.60 ground; (0.58, 0.58, 0.66) + 0.42 / 0.64 roofs |
+| Caveat | current-decade NAIP, not a 1969 frame: individual roofs and parked cars are modern |

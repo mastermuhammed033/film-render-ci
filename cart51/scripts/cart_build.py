@@ -29,7 +29,7 @@ WALL_PALETTE = [
 ]
 
 MATS = ['asphalt', 'sidewalk', 'terrain'] + ['wall_%d' % i for i in range(8)] + ['roof_tar', 'roof_tile', 'glass_dark', 'lit_1', 'lit_2',
-        'lit_3', 'lit_4', 'pole', 'glow', 'car_body', 'car_glass', 'chrome',
+        'lit_3', 'lit_4', 'pole', 'glow', 'car_body', 'car_glass', 'chrome', 'ground_aerial', 'roof_aerial',
         'taillight', 'leaf', 'bark', 'grass', 'gold', 'ring_red']
 MI = {name: i for i, name in enumerate(MATS)}
 
@@ -59,6 +59,7 @@ RING_PIXEL = (750.0, 412.0)
 FOV_V_DEG = 32.0
 CAM_HORIZ = 305.8
 CAM_HEIGHT = 308.0
+AERIAL_BBOX = (-122.4672, 37.7807, -122.4468, 37.7969)  # lon_min, lat_min, lon_max, lat_max
 TERRAIN_STEP = 8.0
 TERRAIN_HALF = 950.0
 
@@ -307,14 +308,66 @@ def build_materials(tex_dir):
     bsdf.inputs['Roughness'].default_value = 0.95
     mats['grass'] = m
 
+    gm = aerial_material('ground_aerial', tex_dir, (0.52, 0.55, 0.64),
+                         {'sat': 0.50, 'value': 0.60, 'rough': 0.70, 'spec': 0.30})
+    if gm is not None:
+        mats['ground_aerial'] = gm
+    rm = aerial_material('roof_aerial', tex_dir, (0.58, 0.58, 0.66),
+                         {'sat': 0.42, 'value': 0.64, 'rough': 0.90, 'spec': 0.08})
+    if rm is not None:
+        mats['roof_aerial'] = rm
     mats['gold'] = _emission('gold', (1.0, 0.72, 0.28), 0.16)
     mats['ring_red'] = _emission('ring_red', (0.85, 0.05, 0.04), 2.6)
     return mats
 
 
+def aerial_material(name, tex_dir, tint, night):
+    """Planar world-XY projection of the NAIP aerial, graded down for night."""
+    path = os.path.join(tex_dir, 'aerial.jpg')
+    if not os.path.exists(path):
+        return None
+    lon0, lat0, lon1, lat1 = AERIAL_BBOX
+    x0, y0 = O.latlon_to_xy(lat0, lon0)
+    x1, y1 = O.latlon_to_xy(lat1, lon1)
+    img = bpy.data.images.load(path, check_existing=True)
+    img.colorspace_settings.name = 'sRGB'
+    m = bpy.data.materials.new(name)
+    nt, bsdf = _node_tree(m)
+    coord = nt.nodes.new('ShaderNodeTexCoord')
+    coord.location = (-1100, 0)
+    mapping = nt.nodes.new('ShaderNodeMapping')
+    mapping.location = (-900, 0)
+    dx, dy = (x1 - x0), (y1 - y0)
+    mapping.inputs['Location'].default_value = (-x0 / dx, -y0 / dy, 0.0)
+    mapping.inputs['Scale'].default_value = (1.0 / dx, 1.0 / dy, 1.0)
+    nt.links.new(coord.outputs['Object'], mapping.inputs['Vector'])
+    tex = nt.nodes.new('ShaderNodeTexImage')
+    tex.location = (-680, 0)
+    tex.image = img
+    tex.extension = 'CLIP'
+    nt.links.new(mapping.outputs['Vector'], tex.inputs['Vector'])
+    mix = nt.nodes.new('ShaderNodeMixRGB')
+    mix.location = (-380, 0)
+    mix.blend_type = 'MULTIPLY'
+    mix.inputs['Fac'].default_value = 1.0
+    mix.inputs['Color2'].default_value = (*tint, 1)
+    nt.links.new(tex.outputs['Color'], mix.inputs['Color1'])
+    hsv = nt.nodes.new('ShaderNodeHueSaturation')
+    hsv.location = (-160, 0)
+    hsv.inputs['Saturation'].default_value = night.get('sat', 0.45)
+    hsv.inputs['Value'].default_value = night.get('value', 0.55)
+    hsv.inputs['Hue'].default_value = 0.56
+    nt.links.new(mix.outputs['Color'], hsv.inputs['Color'])
+    nt.links.new(hsv.outputs['Color'], bsdf.inputs['Base Color'])
+    bsdf.inputs['Roughness'].default_value = night.get('rough', 0.8)
+    bsdf.inputs['Specular IOR Level'].default_value = night.get('spec', 0.2)
+    return m
+
+
 def apply_mats(obj, mats):
+    fallback = mats['terrain']
     for name in MATS:
-        obj.data.materials.append(mats[name])
+        obj.data.materials.append(mats.get(name) or fallback)
     return obj
 
 
@@ -372,8 +425,9 @@ def build_terrain(dem, mats):
     obj = bpy.data.objects.new('terrain', me)
     bpy.context.collection.objects.link(obj)
     apply_mats(obj, mats)
+    ground_idx = MI['ground_aerial'] if 'ground_aerial' in mats else MI['terrain']
     for poly in me.polygons:
-        poly.material_index = MI['terrain']
+        poly.material_index = ground_idx
         poly.use_smooth = True
     return obj
 
@@ -414,8 +468,9 @@ def build_roads(roads, dem, mats, index):
     obj = bpy.data.objects.new('roads', me)
     bpy.context.collection.objects.link(obj)
     apply_mats(obj, mats)
+    ground_idx = MI['ground_aerial'] if 'ground_aerial' in mats else MI['asphalt']
     for poly in me.polygons:
-        poly.material_index = MI['asphalt']
+        poly.material_index = ground_idx
     return obj, count
 
 
@@ -452,8 +507,9 @@ def build_sidewalks(roads, dem, mats, index):
     obj = bpy.data.objects.new('sidewalks', me)
     bpy.context.collection.objects.link(obj)
     apply_mats(obj, mats)
+    ground_idx = MI['ground_aerial'] if 'ground_aerial' in mats else MI['sidewalk']
     for poly in me.polygons:
-        poly.material_index = MI['sidewalk']
+        poly.material_index = ground_idx
     return obj, quads
 
 
@@ -549,7 +605,7 @@ def build_buildings(buildings, dem, mats, index, radius, rng_seed=1969):
         eave = base + 1.2 + (height - roof_h)
         wall_idx = rng.randrange(len(WALL_PALETTE))
         wall_mat = MI['wall_%d' % wall_idx]
-        roof_mat = MI['roof_tile'] if rng.random() < 0.18 else MI['roof_tar']
+        roof_mat = MI['roof_aerial'] if 'roof_aerial' in mats else (MI['roof_tile'] if rng.random() < 0.18 else MI['roof_tar'])
         n = len(pts)
         for i in range(n):
             p0, p1 = pts[i], pts[(i + 1) % n]
@@ -738,7 +794,7 @@ def build_parks(data, dem, mats, index):
         vs = [bm.verts.new((x, y, dem.sample(x, y) + 0.10)) for x, y in pts]
         try:
             f = bm.faces.new(vs)
-            f.material_index = MI['grass']
+            f.material_index = MI['ground_aerial'] if 'ground_aerial' in mats else MI['grass']
             f.normal_update()
             if f.normal.z < 0:
                 f.normal_flip()
