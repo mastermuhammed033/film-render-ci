@@ -419,9 +419,10 @@ def main():
         band(bm, panel, rim, side * 0.0102, side * 0.0126, STEEL)
 
     # ---- front sight: thin blade on a low base
-    prism(bm, [(mx(44), mz(42)), (mx(45), mz(31)), (mx(49), mz(27)),
-               (mx(62), mz(27)), (mx(70), mz(42))], 'y', -0.0022, 0.0022, SIGHT)
-    box(bm, (mx(56), 0, mz(41)), (28 * PX, 0.0052, 4 * PX), SIGHT)
+    # front sight outline taken from the reference trace: at the muzzle, 21 px tall
+    prism(bm, [(mx(19), mz(38)), (mx(19), mz(32)), (mx(23), mz(31)), (mx(24), mz(22)),
+               (mx(28), mz(17)), (mx(47), mz(17)), (mx(44), mz(24)), (mx(46), mz(27)),
+               (mx(56), mz(32)), (mx(61), mz(38))], 'y', -0.0022, 0.0022, SIGHT)
 
     # ---- rear sight: base with two ears and a notch between them
     box(bm, (mx(504), 0, mz(34)), (48 * PX, 0.0105, 6 * PX), SIGHT)
