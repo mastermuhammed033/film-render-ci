@@ -278,11 +278,11 @@ def mat_wood():
     nz.inputs['Detail'].default_value = 6.0
     ramp = nt.nodes.new('ShaderNodeValToRGB')
     ramp.color_ramp.elements[0].position = 0.32
-    ramp.color_ramp.elements[0].color = (0.028, 0.010, 0.004, 1)
+    ramp.color_ramp.elements[0].color = (0.016, 0.006, 0.002, 1)
     ramp.color_ramp.elements[1].position = 0.70
-    ramp.color_ramp.elements[1].color = (0.255, 0.115, 0.045, 1)
+    ramp.color_ramp.elements[1].color = (0.150, 0.066, 0.024, 1)
     mid = ramp.color_ramp.elements.new(0.50)
-    mid.color = (0.125, 0.050, 0.019, 1)
+    mid.color = (0.072, 0.029, 0.011, 1)
     wv = nt.nodes.new('ShaderNodeTexWave')
     wv.wave_type = 'BANDS'
     wv.bands_direction = 'X'
@@ -333,8 +333,8 @@ def main():
     x_breech = mx(296)
     z0, z1 = mz(56.0), mz(61.0)
     cyl(bm, 0.0, mx(26), mz(52.5), 10.5 * PX, 18.0 * PX, STEEL)      # muzzle dome
-    cyl(bm, mx(22), mx(160), mz(56.0), 18.0 * PX, 20.5 * PX, STEEL, z1=mz(58.2))
-    cyl(bm, mx(160), mx(283), mz(58.2), 20.5 * PX, 23.0 * PX, STEEL, z1=z1)
+    cyl(bm, mx(22), mx(160), mz(56.0), 18.0 * PX, 20.0 * PX, STEEL, z1=mz(58.2))
+    cyl(bm, mx(160), mx(283), mz(58.2), 20.0 * PX, 21.5 * PX, STEEL, z1=mz(60.0))
 
     # ---- receiver: 48-gon cylinder, flat milled top, deep rounded rear
     rec_r = 30.0 * PX
@@ -361,27 +361,25 @@ def main():
     cyl(bm, mx(542), mx(568), mz(60.0), 6.0 * PX, 5.4 * PX, STEEL, seg=24, cx=-0.0125)
 
     # ---- frame + grip: front edge curved, butt rounded, 132 px wide
-    # grip outline traced from the reference photo (trace_ref.py -> the
-    # silhouette contour), photo px: front edge, butt, backstrap, tang.
-    GRIP = [
-             (417, 183), (419, 190), (425, 197), (425, 201),
-             (431, 205), (433, 216), (440, 218), (438, 223),
-             (440, 220), (443, 223), (442, 228), (447, 231),
-             (451, 231), (449, 238), (451, 244), (448, 246),
-             (456, 246), (454, 251), (453, 255), (458, 256),
-             (456, 265), (461, 267), (467, 290), (472, 294),
-             (474, 291), (476, 296), (484, 298), (495, 299),
-             (511, 302), (531, 297), (530, 289), (541, 283),
-             (546, 281), (553, 278), (557, 284), (556, 288),
-             (569, 288), (581, 277), (587, 276), (587, 262),
-             (576, 232), (517, 143), (513, 132), (514, 122),
-             (519, 116), (541, 112)
-    ]
-    grip_loop = [(mx(a), mz(b)) for a, b in GRIP]
-    # frame underside flowing into the grip with no step, then the rear tang
+    # grip: clean profile, every landmark measured off the reference row/column
+    # scan (front edge, butt, backstrap, tang) -- no traced noise in the curve
+    G = [(mx(417), mz(183)), (mx(428), mz(202)), (mx(440), mz(221)),
+         (mx(449), mz(240)), (mx(457), mz(257)), (mx(464), mz(272)),
+         (mx(474), mz(290)), (mx(488), mz(297)), (mx(505), mz(300)),
+         (mx(523), mz(297)), (mx(530), mz(290)), (mx(560), mz(283)),
+         (mx(580), mz(277)), (mx(587), mz(275)), (mx(586), mz(260)),
+         (mx(582), mz(245)), (mx(574), mz(230)), (mx(566), mz(215)),
+         (mx(556), mz(200)), (mx(546), mz(185)), (mx(536), mz(170)),
+         (mx(525), mz(155)), (mx(516), mz(140)), (mx(513), mz(125)),
+         (mx(519), mz(114))]
+    # panel loop closes with a short edge tucked inside the frame, so the inset
+    # stays a clean oval instead of folding over a long diagonal
+    grip_loop = [(mx(405), mz(150))] + G + [(mx(508), mz(128))]
+    # body: frame underside flowing into the grip, then the rear tang under the
+    # receiver -- no step at the junction and no tooth behind the frame
     fprof = [(mx(283), mz(58)), (mx(283), mz(112)), (mx(316), mz(122)),
              (mx(340), mz(125)), (mx(366), mz(120)), (mx(392), mz(116)),
-             (mx(408), mz(140)), (mx(414), mz(168))] + grip_loop
+             (mx(408), mz(140)), (mx(414), mz(168))] + G + [(mx(541), mz(110))]
     prism(bm, fprof, 'y', -0.0105, 0.0105, STEEL)
 
     # ---- trigger guard: rounded arch entering the frame from the rear
