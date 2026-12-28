@@ -58,7 +58,7 @@ jobs:
         run: |
           set -e
           python3 -m pip install --quiet --upgrade pip
-          python3 -m pip install --quiet faster-whisper pillow pytesseract
+          python3 -m pip install --quiet faster-whisper pillow pytesseract numpy
           python3 -c "import faster_whisper, ctranslate2, PIL, pytesseract; print('faster-whisper', faster_whisper.__version__); print('ctranslate2', ctranslate2.__version__); print('pillow', PIL.__version__)"
 
       - name: Download the master
@@ -101,8 +101,19 @@ jobs:
         run: |
           echo "== whisper =="
           python3 - <<'PY'
-          import json, time
+          import json, time, wave
+          import numpy as np
           from faster_whisper import WhisperModel
+
+          # Decode the wav ourselves: faster-whisper's own decoder calls
+          # av.open(metadata_errors=...) which older PyAV builds reject.
+          with wave.open("audio16k.wav", "rb") as w:
+              sr, ch, sw = w.getframerate(), w.getnchannels(), w.getsampwidth()
+              raw = w.readframes(w.getnframes())
+          print(f"wav: {sr} Hz, {ch} ch, {sw} bytes/sample, {len(raw) / 1e6:.1f} MB", flush=True)
+          assert sr == 16000 and ch == 1, f"not 16k mono: {sr}/{ch}"
+          audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+          print("samples:", audio.shape[0], "| peak:", round(float(np.abs(audio).max()), 3), flush=True)
 
           t0 = time.time()
           print("loading medium on cpu/int8 ...", flush=True)
@@ -111,7 +122,7 @@ jobs:
 
           t0 = time.time()
           segments, info = model.transcribe(
-              "audio16k.wav", language="ar", beam_size=5, vad_filter=True,
+              audio, language="ar", beam_size=5, vad_filter=True,
               vad_parameters={"min_silence_duration_ms": 400})
           print("detected language:", info.language,
                 "p=", round(info.language_probability, 3), flush=True)
