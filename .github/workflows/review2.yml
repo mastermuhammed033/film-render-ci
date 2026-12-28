@@ -1,0 +1,192 @@
+name: verify
+
+# Measures the master cut instead of describing it. Six checks, each with an
+# explicit verdict and timecodes, all on CPU, no keys:
+#   1 repeated frames   2 black screen   3 text contrast
+#   4 corner label      5 numbers vs narration   6 scene lengths
+# The report lands in review2/report.md, as an artifact, and in the run summary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (empty = latest release)"
+        required: false
+        default: ""
+      engine:
+        description: "OCR engine: tesseract | easyocr"
+        required: false
+        default: "tesseract"
+      step_b:
+        description: "Seconds between OCR frames"
+        required: false
+        default: "3"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: verify
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          echo "== before =="
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get clean
+          echo "== after =="
+          df -h /
+
+      - name: Install system tools
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng
+          ffmpeg -version | head -1
+          tesseract --list-langs
+
+      - name: Install Python packages
+        run: |
+          set -e
+          python3 -m pip install --quiet --upgrade pip
+          python3 -m pip install --quiet numpy pillow
+          if [ "${{ inputs.engine }}" = "easyocr" ]; then
+            echo "== easyocr (CPU) =="
+            python3 -m pip install --quiet easyocr || echo "easyocr install failed, tesseract will be used"
+          fi
+          python3 -c "import numpy, PIL; print('numpy', numpy.__version__)"
+
+      - name: Resolve and download the master
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          echo "== resolve release =="
+          if [ -z "$TAG" ]; then
+            API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest"
+          else
+            API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}"
+          fi
+          curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$API" -o rel.json
+          jq -r '.tag_name // .message' rel.json
+          URL=$(jq -r '[.assets[] | select(.name | endswith(".mp4"))][0].browser_download_url // empty' rel.json)
+          if [ -z "$URL" ]; then echo "no mp4 asset in that release"; cat rel.json | head -30; exit 1; fi
+          echo "asset: $URL"
+          curl -L --retry 3 --retry-delay 5 -o master.mp4 "$URL"
+          ls -l master.mp4
+          echo "md5: $(md5sum master.mp4)"
+          echo "duration: $(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 master.mp4)"
+          jq -r '.tag_name' rel.json > tag.txt
+
+      - name: Audio + transcript (Whisper medium, Arabic, CPU)
+        continue-on-error: true
+        run: |
+          echo "== audio =="
+          ffmpeg -y -loglevel error -i master.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le audio16k.wav
+          ls -l audio16k.wav
+          python3 -m pip install --quiet faster-whisper
+          echo "== whisper =="
+          python3 - <<'PY'
+          import json, time, wave
+          import numpy as np
+          from faster_whisper import WhisperModel
+
+          with wave.open("audio16k.wav", "rb") as w:
+              sr, ch = w.getframerate(), w.getnchannels()
+              raw = w.readframes(w.getnframes())
+          assert sr == 16000 and ch == 1, f"not 16k mono: {sr}/{ch}"
+          audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+          print("samples:", audio.shape[0], flush=True)
+
+          t0 = time.time()
+          model = WhisperModel("medium", device="cpu", compute_type="int8", cpu_threads=4)
+          print(f"loaded in {time.time() - t0:.0f}s", flush=True)
+          t0 = time.time()
+          gen, info = model.transcribe(audio, language="ar", beam_size=5, vad_filter=True)
+          out = []
+          for s in gen:
+              txt = s.text.strip()
+              if not txt:
+                  continue
+              out.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": txt})
+          with open("transcript.json", "w", encoding="utf-8") as f:
+              json.dump(out, f, ensure_ascii=False, indent=1)
+          print(f"== {len(out)} segments in {time.time() - t0:.0f}s ==", flush=True)
+          PY
+
+      - name: Extract frames
+        env:
+          STEP_B: ${{ inputs.step_b }}
+        run: |
+          set -e
+          echo "== frames for the fast checks (2/s, lossless) =="
+          mkdir -p frames_a frames_b
+          ffmpeg -y -loglevel error -i master.mp4 -vf "fps=2,scale=480:-2" frames_a/f_%05d.png
+          echo "$(ls frames_a | wc -l) frames"
+          du -sh frames_a
+          echo "== frames for OCR (1 every ${STEP_B}s) =="
+          ffmpeg -y -loglevel error -i master.mp4 -vf "fps=1/${STEP_B},scale=960:-2" -q:v 3 frames_b/f_%05d.jpg
+          echo "$(ls frames_b | wc -l) frames"
+          du -sh frames_b
+
+      - name: Run the six checks
+        env:
+          ENGINE: ${{ inputs.engine }}
+          STEP_B: ${{ inputs.step_b }}
+        run: |
+          set -e
+          TAG=$(cat tag.txt)
+          python3 review2/verify.py \
+            --video master.mp4 \
+            --transcript transcript.json \
+            --frames-a frames_a \
+            --frames-b frames_b \
+            --fps-a 2 \
+            --step-b "$STEP_B" \
+            --out review2/report.md \
+            --tag "$TAG" \
+            --engine "$ENGINE"
+          echo "== verdict =="
+          cat verdict.txt
+
+      - name: Upload the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-report
+          path: review2/report.md
+          if-no-files-found: warn
+
+      - name: Commit the report
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add review2/report.md || true
+          if git diff --cached --quiet; then
+            echo "== no change to commit =="
+          else
+            git commit -m "verify: measured report (six checks)"
+            git push
+            echo "== committed =="
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## الفحص"
+            echo ""
+            cat verdict.txt 2>/dev/null || echo "no verdict"
+            echo ""
+            cat summary2.md 2>/dev/null || echo "no summary"
+          } >> "$GITHUB_STEP_SUMMARY"
