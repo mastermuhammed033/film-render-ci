@@ -359,15 +359,15 @@ def main():
     cyl(bm, mx(542), mx(568), mz(60.0), 6.0 * PX, 5.4 * PX, STEEL, seg=24, cx=-0.0125)
 
     # ---- frame + grip: front edge curved, butt rounded, 132 px wide
+    grip_loop = [(mx(405), mz(150)), (mx(422), mz(190)), (mx(440), mz(232)),
+                 (mx(456), mz(270)), (mx(466), mz(290)), (mx(478), mz(296)),
+                 (mx(500), mz(298)), (mx(522), mz(296)), (mx(542), mz(290)),
+                 (mx(556), mz(282)), (mx(562), mz(270)), (mx(560), mz(256)),
+                 (mx(554), mz(236)), (mx(546), mz(214)), (mx(536), mz(192)),
+                 (mx(528), mz(172)), (mx(518), mz(150)), (mx(508), mz(128)),
+                 (mx(512), mz(96))]
     fprof = [(mx(296), mz(55)), (mx(296), mz(112)), (mx(314), mz(122)),
-             (mx(340), mz(124)), (mx(365), mz(118)), (mx(395), mz(108)),
-             (mx(405), mz(150)), (mx(418), mz(188)), (mx(436), mz(232)),
-             (mx(452), mz(268)), (mx(464), mz(288)), (mx(478), mz(295)),
-             (mx(500), mz(298)), (mx(525), mz(298)), (mx(548), mz(296)),
-             (mx(566), mz(292)), (mx(578), mz(284)), (mx(585), mz(274)),
-             (mx(587), mz(264)), (mx(582), mz(244)), (mx(574), mz(224)),
-             (mx(564), mz(204)), (mx(552), mz(184)), (mx(538), mz(160)),
-             (mx(524), mz(138)), (mx(513), mz(125)), (mx(516), mz(96))]
+             (mx(340), mz(124)), (mx(365), mz(118)), (mx(395), mz(108))] + grip_loop
     prism(bm, fprof, 'y', -0.0105, 0.0105, STEEL)
 
     # ---- trigger guard: rounded arch entering the frame from the rear
@@ -390,19 +390,21 @@ def main():
     prism(bm, tp, 'y', -0.0044, 0.0044, STEEL)
 
     # ---- grip: wood panel sunk inside a raised metal rim
-    panel = [(mx(424), mz(196)), (mx(536), mz(160)), (mx(548), mz(182)),
-             (mx(561), mz(206)), (mx(571), mz(228)), (mx(577), mz(250)),
-             (mx(568), mz(268)), (mx(552), mz(281)), (mx(532), mz(288)),
-             (mx(508), mz(291)), (mx(480), mz(289)), (mx(464), mz(284)),
-             (mx(452), mz(262)), (mx(440), mz(232))]
+    area = 0.0
+    for i in range(len(grip_loop)):
+        u0, v0 = grip_loop[i]
+        u1, v1 = grip_loop[(i + 1) % len(grip_loop)]
+        area += u0 * v1 - u1 * v0
+    panel = offset(grip_loop, (-8.0 if area > 0 else 8.0) * PX)
     rim = offset(panel, 5.0 * PX)
     for side in (-1, 1):
         prism(bm, panel, 'y', side * 0.0104, side * 0.0122, WOOD)
         band(bm, panel, rim, side * 0.0102, side * 0.0126, STEEL)
 
     # ---- front sight: thin blade on a low base
-    box(bm, (mx(34), 0, mz(33)), (12 * PX, 0.0042, 5 * PX), SIGHT)
-    box(bm, (mx(34), 0, mz(25)), (5 * PX, 0.0016, 10 * PX), SIGHT)
+    prism(bm, [(mx(24), mz(43)), (mx(24), mz(23)), (mx(29), mz(18)),
+               (mx(44), mz(18)), (mx(52), mz(43))], 'y', -0.0022, 0.0022, SIGHT)
+    box(bm, (mx(36), 0, mz(42)), (30 * PX, 0.0060, 5 * PX), SIGHT)
 
     # ---- rear sight: base with two ears and a notch between them
     box(bm, (mx(522), 0, mz(34)), (50 * PX, 0.0105, 6 * PX), SIGHT)
