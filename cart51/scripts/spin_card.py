@@ -3,10 +3,12 @@ import os, sys
 from PIL import Image, ImageChops, ImageFilter, ImageDraw
 import numpy as np
 
+PLATE = '--plate' in sys.argv
 RAW = '/workspace/frc/cart51/anim/raw'
 OUT = '/workspace/frc/cart51/anim/card'
 BG = (5, 7, 10)
-start, end = int(sys.argv[1]), int(sys.argv[2])
+_a = [v for v in sys.argv[1:] if not v.startswith('--')]
+start, end = int(_a[0]), int(_a[1])
 os.makedirs(OUT, exist_ok=True)
 
 def vignette(size, strength=0.1):
@@ -36,14 +38,16 @@ for i in range(start, end):
     dark = Image.new('RGB', im.size, (0, 0, 0))
     card = Image.composite(dark, card, sh.point(lambda v: int(v * 0.35)))
     card.paste(im.convert('RGB'), (0, 0), a)
-    arr = np.array(card).astype(np.float32)
-    # old-card grade: sat 0.8, lift +4, warm +4
-    g = arr.mean(axis=2, keepdims=True)
-    arr = g + (arr - g) * 0.8
-    arr = arr * (1 - 4/255.0) + 4
-    arr[..., 0] += 4
-    arr = np.clip(arr, 0, 255)
-    out = Image.fromarray(arr.astype(np.uint8))
-    out = Image.composite(out, Image.new('RGB', im.size, (0, 0, 0)), VIG)
+    if PLATE:
+        out = card                      # flat #05070a, no grade, no vignette
+    else:
+        arr = np.array(card).astype(np.float32)
+        g = arr.mean(axis=2, keepdims=True)
+        arr = g + (arr - g) * 0.8
+        arr = arr * (1 - 4/255.0) + 4
+        arr[..., 0] += 4
+        arr = np.clip(arr, 0, 255)
+        out = Image.fromarray(arr.astype(np.uint8))
+        out = Image.composite(out, Image.new('RGB', im.size, (0, 0, 0)), VIG)
     out.save(os.path.join(OUT, 'f%04d.png' % i), compress_level=1)
 print('CARD %d..%d' % (start, end))

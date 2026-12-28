@@ -117,6 +117,27 @@ def main():
     d = Vector(light_dir).normalized()
     sun.rotation_euler = (-d).to_track_quat('-Z', 'Y').to_euler()
 
+    def add_sun(name, direction, colour, power, angle_deg):
+        sd = bpy.data.lights.new(name, type='SUN')
+        sd.energy = power
+        c = [int(colour[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+        sd.color = [(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for v in c]
+        sd.angle = math.radians(angle_deg)
+        o = bpy.data.objects.new(name, sd)
+        bpy.context.collection.objects.link(o)
+        v = Vector(direction).normalized()
+        o.rotation_euler = (-v).to_track_quat('-Z', 'Y').to_euler()
+        return o
+
+    fill_dir = arg('--fill-dir')
+    if fill_dir:
+        add_sun('fill', [float(v) for v in fill_dir.split(',')],
+                arg('--fill-color', '5A6B7A'), float(arg('--fill-power', '0.6')), 20.0)
+    rim_dir = arg('--rim-dir')
+    if rim_dir:
+        add_sun('rim', [float(v) for v in rim_dir.split(',')],
+                arg('--rim-color', '8FA8BD'), float(arg('--rim-power', '1.5')), 12.0)
+
     scn.world = bpy.data.worlds.new('w')
     scn.world.use_nodes = True
     bg = scn.world.node_tree.nodes['Background']
