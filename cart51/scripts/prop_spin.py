@@ -196,8 +196,11 @@ def main():
     print('BASE_CENTRE', tuple(round(v, 4) for v in base))
     for o in objs:
         o.location = (0.0, 0.0, 0.0)
+    swing = float(arg('--swing', '0'))
     for i in range(start, end):
-        a = math.radians(spin * i / total)
+        # a swing is a full sine cycle: 0 -> +A -> 0 -> -A -> 0, so the loop closes
+        ang = (swing * math.sin(2 * math.pi * i / total)) if swing else (spin * i / total)
+        a = math.radians(ang)
         for o in objs:
             o.rotation_euler = (o.rotation_euler[0],
                                 o.rotation_euler[1],
