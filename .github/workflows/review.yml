@@ -1,0 +1,275 @@
+name: review
+
+# Automated first pass over the master cut, on CPU only, no keys:
+#   audio -> Whisper medium (Arabic) transcript with timestamps
+#   frames every 4 s -> tesseract OCR (Arabic + English) on-screen text with timestamps
+#   both merged into review/report.md, uploaded as an artifact and committed.
+# No model here needs a GPU, and the workflow uses only the built-in GITHUB_TOKEN.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag holding the master mp4"
+        required: false
+        default: "film-v17"
+      max_seconds:
+        description: "Review only the first N seconds (0 = whole film)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          echo "== before =="
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get clean
+          echo "== after =="
+          df -h /
+
+      - name: Install system tools (ffmpeg, tesseract + Arabic)
+        run: |
+          set -e
+          echo "== apt =="
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng
+          echo "== versions =="
+          ffmpeg -version | head -1
+          tesseract --version | head -1
+          echo "== languages =="
+          tesseract --list-langs
+
+      - name: Install Python packages
+        run: |
+          set -e
+          python3 -m pip install --quiet --upgrade pip
+          python3 -m pip install --quiet faster-whisper pillow pytesseract
+          python3 -c "import faster_whisper, ctranslate2, PIL, pytesseract; print('faster-whisper', faster_whisper.__version__); print('ctranslate2', ctranslate2.__version__); print('pillow', PIL.__version__)"
+
+      - name: Download the master
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/master_v17.mp4"
+          echo "== downloading =="
+          echo "$URL"
+          curl -L --retry 3 --retry-delay 5 -o master.mp4 "$URL"
+          ls -l master.mp4
+          echo "md5: $(md5sum master.mp4)"
+          echo "duration: $(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 master.mp4)"
+
+      - name: Extract audio (16k mono wav)
+        run: |
+          set -e
+          echo "== audio =="
+          ffmpeg -y -loglevel error -i master.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le audio16k.wav
+          ls -l audio16k.wav
+          ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 audio16k.wav
+
+      - name: Extract frames (one every 4 s, 1280 wide)
+        env:
+          MAX_SECONDS: ${{ inputs.max_seconds }}
+        run: |
+          set -e
+          mkdir -p frames
+          DUR=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 master.mp4)
+          echo "film duration: $DUR"
+          if [ "$MAX_SECONDS" = "0" ]; then SPAN="$DUR"; else SPAN="$MAX_SECONDS"; fi
+          echo "span: $SPAN"
+          ffmpeg -y -loglevel error -i master.mp4 -t "$SPAN" -vf "fps=1/4,scale=1280:-2" -q:v 3 frames/f_%04d.jpg
+          ls frames | wc -l
+          du -sh frames
+
+      - name: Transcribe (Whisper medium, Arabic, CPU)
+        continue-on-error: true
+        run: |
+          echo "== whisper =="
+          python3 - <<'PY'
+          import json, time
+          from faster_whisper import WhisperModel
+
+          t0 = time.time()
+          print("loading medium on cpu/int8 ...", flush=True)
+          model = WhisperModel("medium", device="cpu", compute_type="int8", cpu_threads=4)
+          print(f"loaded in {time.time() - t0:.0f}s", flush=True)
+
+          t0 = time.time()
+          segments, info = model.transcribe(
+              "audio16k.wav", language="ar", beam_size=5, vad_filter=True,
+              vad_parameters={"min_silence_duration_ms": 400})
+          print("detected language:", info.language,
+                "p=", round(info.language_probability, 3), flush=True)
+
+          out = []
+          for s in segments:
+              txt = s.text.strip()
+              if not txt:
+                  continue
+              out.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": txt})
+              print(f"[{s.start:7.1f} -> {s.end:7.1f}] {txt}", flush=True)
+
+          with open("transcript.json", "w", encoding="utf-8") as f:
+              json.dump(out, f, ensure_ascii=False, indent=1)
+          print(f"== {len(out)} segments in {time.time() - t0:.0f}s ==", flush=True)
+          PY
+
+      - name: OCR every frame (Arabic + English)
+        continue-on-error: true
+        run: |
+          echo "== ocr =="
+          python3 - <<'PY'
+          import glob, json
+          import pytesseract
+          from PIL import Image
+
+          frames = sorted(glob.glob("frames/f_*.jpg"))
+          print(f"OCR on {len(frames)} frames", flush=True)
+          INTERVAL = 4
+          out = []
+          for i, p in enumerate(frames):
+              t = i * INTERVAL
+              try:
+                  txt = pytesseract.image_to_string(Image.open(p), lang="ara+eng", config="--psm 3")
+              except Exception as e:
+                  print(f"  ocr failed on {p}: {e}", flush=True)
+                  continue
+              lines = [l.strip() for l in txt.splitlines()]
+              lines = [l for l in lines if len(l) >= 2 and any(c.isalnum() for c in l)]
+              if lines:
+                  joined = " | ".join(lines)
+                  out.append({"t": t, "frame": i + 1, "text": joined})
+                  print(f"[{t // 60}:{t % 60:02d}] {joined[:200]}", flush=True)
+              if (i + 1) % 25 == 0:
+                  print(f"  {i + 1}/{len(frames)}", flush=True)
+
+          with open("ocr.json", "w", encoding="utf-8") as f:
+              json.dump(out, f, ensure_ascii=False, indent=1)
+          print(f"== {len(out)} frames had text ==", flush=True)
+          PY
+
+      - name: Build the report
+        run: |
+          echo "== report =="
+          python3 - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+
+          def load(name):
+              if os.path.exists(name):
+                  with open(name, encoding="utf-8") as f:
+                      return json.load(f)
+              print(f"  missing {name} - continuing without it")
+              return []
+
+          segs = load("transcript.json")
+          ocr = load("ocr.json")
+
+          def mmss(s):
+              s = int(s)
+              return f"{s // 60}:{s % 60:02d}"
+
+          WINDOW = 20
+          end = max([s["end"] for s in segs] + [o["t"] for o in ocr] + [0])
+          windows = int(end // WINDOW) + 1
+
+          rows = []
+          for w in range(windows):
+              t0, t1 = w * WINDOW, (w + 1) * WINDOW
+              narr = " ".join(s["text"] for s in segs if s["end"] > t0 and s["start"] < t1).strip()
+              seen, screen = [], []
+              for o in ocr:
+                  if t0 <= o["t"] < t1 and o["text"] not in seen:
+                      seen.append(o["text"])
+                      screen.append(f"[{mmss(o['t'])}] {o['text']}")
+              if not narr and not screen:
+                  continue
+              rows.append((mmss(t0) + "–" + mmss(t1), narr or "—", " · ".join(screen) or "—"))
+
+          L = []
+          L.append("# مراجعة آلية — ماستر v17")
+          L.append("")
+          L.append(f"- اتولد: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
+          L.append(f"- الريبو: `{os.environ.get('GITHUB_REPOSITORY', '')}` · التشغيل: `{os.environ.get('GITHUB_RUN_ID', '')}`")
+          L.append(f"- الراوي: Whisper `medium` · cpu/int8 · ar · **{len(segs)}** مقطع")
+          L.append(f"- الشاشة: tesseract `ara+eng` · فريم كل ٤ ثواني · **{len(ocr)}** فريم فيه نص")
+          L.append(f"- المدى: 0:00 → {mmss(end)}")
+          L.append("")
+          L.append("## ١ · التفريغ الكامل (الراوي)")
+          L.append("")
+          if segs:
+              for s in segs:
+                  L.append(f"- `[{mmss(s['start'])} → {mmss(s['end'])}]` {s['text']}")
+          else:
+              L.append("_(التفريغ فشل أو مفيش كلام — شوف لوج الخطوة)_")
+          L.append("")
+          L.append("## ٢ · نصوص الشاشة (OCR)")
+          L.append("")
+          if ocr:
+              for o in ocr:
+                  L.append(f"- `[{mmss(o['t'])}]` {o['text']}")
+          else:
+              L.append("_(مفيش نص اتقرأ من الشاشة)_")
+          L.append("")
+          L.append("## ٣ · الجدول المدموج — كل ٢٠ ثانية")
+          L.append("")
+          L.append("| الوقت | الراوي | نص الشاشة |")
+          L.append("|---|---|---|")
+          for a, b, c in rows:
+              L.append(f"| {a} | {b} | {c} |")
+          L.append("")
+
+          os.makedirs("review", exist_ok=True)
+          with open("review/report.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(L))
+          print(f"report: {len(L)} lines, {len(rows)} windows")
+
+          S = ["## مراجعة آلية — أول ٤٠ سطر من الجدول", ""]
+          S.append("| الوقت | الراوي | نص الشاشة |")
+          S.append("|---|---|---|")
+          for a, b, c in rows[:40]:
+              S.append(f"| {a} | {b[:160]} | {c[:160]} |")
+          S.append("")
+          with open("summary.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(S))
+          PY
+
+      - name: Upload the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-report
+          path: review/report.md
+          if-no-files-found: warn
+
+      - name: Commit the report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add review/report.md
+          if git diff --cached --quiet; then
+            echo "== no change to commit =="
+          else
+            git commit -m "review: automated pass (whisper transcript + screen OCR)"
+            git push
+            echo "== committed =="
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f summary.md ]; then cat summary.md >> "$GITHUB_STEP_SUMMARY"; else echo "no summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
