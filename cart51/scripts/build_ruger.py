@@ -291,7 +291,7 @@ def mat_wood():
     wv.inputs['Detail Scale'].default_value = 1.6
     mix = nt.nodes.new('ShaderNodeMixRGB')
     mix.blend_type = 'MULTIPLY'
-    mix.inputs['Fac'].default_value = 0.75
+    mix.inputs['Fac'].default_value = 0.9
     nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
     nt.links.new(mp.outputs['Vector'], nz.inputs['Vector'])
     nt.links.new(mp.outputs['Vector'], wv.inputs['Vector'])
@@ -359,44 +359,46 @@ def main():
     cyl(bm, mx(542), mx(568), mz(60.0), 6.0 * PX, 5.4 * PX, STEEL, seg=24, cx=-0.0125)
 
     # ---- frame + grip: front edge curved, butt rounded, 132 px wide
-    fprof = [(mx(296), mz(55)), (mx(296), mz(112)), (mx(314), mz(120)),
-             (mx(340), mz(120)), (mx(365), mz(112)), (mx(395), mz(106)),
-             (mx(405), mz(150)), (mx(410), mz(180)), (mx(421), mz(190)),
-             (mx(425), mz(200)), (mx(431), mz(210)), (mx(441), mz(220)),
-             (mx(448), mz(230)), (mx(451), mz(245)), (mx(457), mz(260)),
-             (mx(462), mz(275)), (mx(470), mz(290)), (mx(490), mz(299)),
-             (mx(515), mz(300)), (mx(540), mz(295)), (mx(560), mz(288)),
-             (mx(575), mz(278)), (mx(584), mz(266)), (mx(586), mz(256)),
-             (mx(583), mz(244)), (mx(578), mz(232)), (mx(572), mz(220)),
-             (mx(565), mz(208)), (mx(557), mz(196)), (mx(549), mz(184)),
-             (mx(540), mz(170)), (mx(531), mz(156)), (mx(522), mz(140)),
-             (mx(513), mz(125)), (mx(516), mz(96))]
+    fprof = [(mx(296), mz(55)), (mx(296), mz(112)), (mx(314), mz(122)),
+             (mx(340), mz(124)), (mx(365), mz(118)), (mx(395), mz(108)),
+             (mx(405), mz(150)), (mx(418), mz(188)), (mx(436), mz(232)),
+             (mx(452), mz(268)), (mx(464), mz(288)), (mx(478), mz(295)),
+             (mx(500), mz(298)), (mx(525), mz(298)), (mx(548), mz(296)),
+             (mx(566), mz(292)), (mx(578), mz(284)), (mx(585), mz(274)),
+             (mx(587), mz(264)), (mx(582), mz(244)), (mx(574), mz(224)),
+             (mx(564), mz(204)), (mx(552), mz(184)), (mx(538), mz(160)),
+             (mx(524), mz(138)), (mx(513), mz(125)), (mx(516), mz(96))]
     prism(bm, fprof, 'y', -0.0105, 0.0105, STEEL)
 
-    # ---- trigger guard: rounded ring merged into the frame, thin front / thick root
-    gpath = roundrect(mx(365), mz(145), 73 * PX, 55 * PX, 15 * PX)
-    xf, xr = mx(329), mx(400)
+    # ---- trigger guard: rounded arch entering the frame from the rear
+    gpath = []
+    for i in range(44):
+        a = 2 * math.pi * i / 44
+        gpath.append((mx(366) + 31.0 * PX * math.cos(a), mz(146) + 23.0 * PX * math.sin(a)))
     thick = []
     for (gx_, gz_) in gpath:
-        t = min(1.0, max(0.0, (gx_ - xf) / (xr - xf)))
-        thick.append((3.4 + 3.2 * t) * PX)
-    sweep_var(bm, gpath, thick, 0.0068, STEEL)
+        t = min(1.0, max(0.0, (gx_ - mx(333)) / (mx(399) - mx(333))))
+        thick.append((2.9 + 2.2 * t) * PX)
+    sweep_var(bm, gpath, thick, 0.0064, STEEL)
+    # front strap joining the arch to the frame
+    prism(bm, [(mx(333), mz(106)), (mx(348), mz(106)), (mx(348), mz(142)),
+               (mx(333), mz(142))], 'y', -0.0064, 0.0064, STEEL)
 
     # ---- trigger: curved blade
-    tp = [(mx(352), mz(106)), (mx(366), mz(106)), (mx(372), mz(142)),
-          (mx(368), mz(158)), (mx(358), mz(160)), (mx(354), mz(142))]
+    tp = [(mx(357), mz(106)), (mx(370), mz(106)), (mx(375), mz(144)),
+          (mx(371), mz(158)), (mx(363), mz(158)), (mx(359), mz(144))]
     prism(bm, tp, 'y', -0.0044, 0.0044, STEEL)
 
     # ---- grip: wood panel sunk inside a raised metal rim
-    panel = [(mx(420), mz(188)), (mx(534), mz(158)), (mx(548), mz(180)),
-             (mx(562), mz(204)), (mx(573), mz(228)), (mx(579), mz(250)),
-             (mx(570), mz(268)), (mx(552), mz(281)), (mx(532), mz(288)),
-             (mx(508), mz(291)), (mx(480), mz(289)), (mx(458), mz(282)),
-             (mx(450), mz(262)), (mx(436), mz(226))]
-    rim = offset(panel, 8.0 * PX)
+    panel = [(mx(424), mz(196)), (mx(536), mz(160)), (mx(548), mz(182)),
+             (mx(561), mz(206)), (mx(571), mz(228)), (mx(577), mz(250)),
+             (mx(568), mz(268)), (mx(552), mz(281)), (mx(532), mz(288)),
+             (mx(508), mz(291)), (mx(480), mz(289)), (mx(464), mz(284)),
+             (mx(452), mz(262)), (mx(440), mz(232))]
+    rim = offset(panel, 5.0 * PX)
     for side in (-1, 1):
-        prism(bm, panel, 'y', side * 0.0106, side * 0.0118, WOOD)
-        band(bm, panel, rim, side * 0.0104, side * 0.0127, STEEL)
+        prism(bm, panel, 'y', side * 0.0104, side * 0.0122, WOOD)
+        band(bm, panel, rim, side * 0.0102, side * 0.0126, STEEL)
 
     # ---- front sight: thin blade on a low base
     box(bm, (mx(34), 0, mz(33)), (12 * PX, 0.0042, 5 * PX), SIGHT)
