@@ -37,13 +37,14 @@ def clear():
 
 
 # ---------------------------------------------------------------- primitives
-def cyl(bm, x0, x1, z, r0, r1, mat, seg=SEG, cx=0.0, cap=True):
-    """Cylinder/cone along X."""
+def cyl(bm, x0, x1, z, r0, r1, mat, seg=SEG, cx=0.0, cap=True, z1=None):
+    """Cylinder/cone along X; z1 lets the axis drift between the ends."""
+    z1 = z if z1 is None else z1
     ring0, ring1 = [], []
     for i in range(seg):
         a = 2 * math.pi * i / seg
         ring0.append(bm.verts.new((x0, cx + r0 * math.cos(a), z + r0 * math.sin(a))))
-        ring1.append(bm.verts.new((x1, cx + r1 * math.cos(a), z + r1 * math.sin(a))))
+        ring1.append(bm.verts.new((x1, cx + r1 * math.cos(a), z1 + r1 * math.sin(a))))
     for i in range(seg):
         f = bm.faces.new((ring0[i], ring0[(i + 1) % seg], ring1[(i + 1) % seg], ring1[i]))
         f.material_index = mat
@@ -328,17 +329,18 @@ def main():
     #   barrel 8..296 = 288 px, receiver 296..570 = 274 px,
     #   grip height 118..300 = 182 px = 66% of the receiver,
     #   guard 329..402 x 118..173, grip width ~132 px.
-    r_bar = 15.0 * PX
+    # barrel: rounded muzzle, dead-flat top at py 38, underside falling 74->84
     x_breech = mx(296)
-    cyl(bm, 0.0, x_breech, 0.0, r_bar, r_bar, STEEL)
-    cyl(bm, 0.0, 3.5 * PX, 0.0, r_bar * 1.16, r_bar * 1.16, STEEL)      # muzzle crown
-    cyl(bm, mx(268), mx(290), 0.0, r_bar * 1.20, r_bar * 1.34, STEEL)   # chamber shoulder
+    z0, z1 = mz(56.0), mz(61.0)
+    cyl(bm, 0.0, mx(26), mz(52.5), 10.5 * PX, 18.0 * PX, STEEL)      # muzzle dome
+    cyl(bm, mx(22), mx(160), mz(56.0), 18.0 * PX, 20.5 * PX, STEEL, z1=mz(58.2))
+    cyl(bm, mx(160), mx(283), mz(58.2), 20.5 * PX, 23.0 * PX, STEEL, z1=z1)
 
     # ---- receiver: 48-gon cylinder, flat milled top, deep rounded rear
     rec_r = 30.0 * PX
     rec_z = mz(65.0)
     top_z = mz(36.0)
-    rev_receiver(bm, x_breech - 4 * PX, mx(540), rec_z, rec_r, top_z, STEEL)
+    rev_receiver(bm, mx(283), mx(540), rec_z, rec_r, top_z, STEEL)
     dome(bm, mx(540), mx(570), rec_z, rec_r, top_z, STEEL, rings=10)
 
     # ---- bolt end: proud disc with teeth + charging handle ear
@@ -359,30 +361,45 @@ def main():
     cyl(bm, mx(542), mx(568), mz(60.0), 6.0 * PX, 5.4 * PX, STEEL, seg=24, cx=-0.0125)
 
     # ---- frame + grip: front edge curved, butt rounded, 132 px wide
-    grip_loop = [(mx(405), mz(150)), (mx(422), mz(190)), (mx(440), mz(232)),
-                 (mx(456), mz(270)), (mx(466), mz(290)), (mx(478), mz(296)),
-                 (mx(500), mz(298)), (mx(522), mz(296)), (mx(542), mz(290)),
-                 (mx(556), mz(282)), (mx(562), mz(270)), (mx(560), mz(256)),
-                 (mx(554), mz(236)), (mx(546), mz(214)), (mx(536), mz(192)),
-                 (mx(528), mz(172)), (mx(518), mz(150)), (mx(508), mz(128)),
-                 (mx(512), mz(96))]
-    fprof = [(mx(296), mz(55)), (mx(296), mz(112)), (mx(314), mz(122)),
-             (mx(340), mz(124)), (mx(365), mz(118)), (mx(395), mz(108))] + grip_loop
+    # grip outline traced from the reference photo (trace_ref.py -> the
+    # silhouette contour), photo px: front edge, butt, backstrap, tang.
+    GRIP = [
+             (417, 183), (419, 190), (425, 197), (425, 201),
+             (431, 205), (433, 216), (440, 218), (438, 223),
+             (440, 220), (443, 223), (442, 228), (447, 231),
+             (451, 231), (449, 238), (451, 244), (448, 246),
+             (456, 246), (454, 251), (453, 255), (458, 256),
+             (456, 265), (461, 267), (467, 290), (472, 294),
+             (474, 291), (476, 296), (484, 298), (495, 299),
+             (511, 302), (531, 297), (530, 289), (541, 283),
+             (546, 281), (553, 278), (557, 284), (556, 288),
+             (569, 288), (581, 277), (587, 276), (587, 262),
+             (576, 232), (517, 143), (513, 132), (514, 122),
+             (519, 116), (541, 112)
+    ]
+    grip_loop = [(mx(a), mz(b)) for a, b in GRIP]
+    # frame underside flowing into the grip with no step, then the rear tang
+    fprof = [(mx(283), mz(58)), (mx(283), mz(112)), (mx(316), mz(122)),
+             (mx(340), mz(125)), (mx(366), mz(120)), (mx(392), mz(116)),
+             (mx(408), mz(140)), (mx(414), mz(168))] + grip_loop
     prism(bm, fprof, 'y', -0.0105, 0.0105, STEEL)
 
     # ---- trigger guard: rounded arch entering the frame from the rear
     gpath = []
     for i in range(44):
         a = 2 * math.pi * i / 44
-        gpath.append((mx(366) + 31.0 * PX * math.cos(a), mz(146) + 23.0 * PX * math.sin(a)))
+        gpath.append((mx(368) + 33.0 * PX * math.cos(a), mz(148) + 19.5 * PX * math.sin(a)))
     thick = []
     for (gx_, gz_) in gpath:
         t = min(1.0, max(0.0, (gx_ - mx(333)) / (mx(399) - mx(333))))
         thick.append((2.9 + 2.2 * t) * PX)
-    sweep_var(bm, gpath, thick, 0.0064, STEEL)
+    sweep_var(bm, gpath, thick, 0.0098, STEEL)
     # front strap joining the arch to the frame
-    prism(bm, [(mx(333), mz(106)), (mx(348), mz(106)), (mx(348), mz(142)),
-               (mx(333), mz(142))], 'y', -0.0064, 0.0064, STEEL)
+    prism(bm, [(mx(328), mz(92)), (mx(352), mz(92)), (mx(352), mz(150)),
+               (mx(328), mz(150))], 'y', -0.0098, 0.0098, STEEL)
+    # rear leg: joins the arch back into the grip's front edge
+    prism(bm, [(mx(392), mz(118)), (mx(420), mz(118)), (mx(420), mz(186)),
+               (mx(392), mz(186))], 'y', -0.0098, 0.0098, STEEL)
 
     # ---- trigger: curved blade
     tp = [(mx(357), mz(106)), (mx(370), mz(106)), (mx(375), mz(144)),
@@ -402,14 +419,14 @@ def main():
         band(bm, panel, rim, side * 0.0102, side * 0.0126, STEEL)
 
     # ---- front sight: thin blade on a low base
-    prism(bm, [(mx(24), mz(43)), (mx(24), mz(23)), (mx(29), mz(18)),
-               (mx(44), mz(18)), (mx(52), mz(43))], 'y', -0.0022, 0.0022, SIGHT)
-    box(bm, (mx(36), 0, mz(42)), (30 * PX, 0.0060, 5 * PX), SIGHT)
+    prism(bm, [(mx(44), mz(42)), (mx(45), mz(31)), (mx(49), mz(27)),
+               (mx(62), mz(27)), (mx(70), mz(42))], 'y', -0.0022, 0.0022, SIGHT)
+    box(bm, (mx(56), 0, mz(41)), (28 * PX, 0.0052, 4 * PX), SIGHT)
 
     # ---- rear sight: base with two ears and a notch between them
-    box(bm, (mx(522), 0, mz(34)), (50 * PX, 0.0105, 6 * PX), SIGHT)
+    box(bm, (mx(504), 0, mz(34)), (48 * PX, 0.0105, 6 * PX), SIGHT)
     for side in (-1, 1):
-        box(bm, (mx(516), side * 0.0038, mz(25)), (24 * PX, 0.0030, 12 * PX), SIGHT)
+        box(bm, (mx(504), side * 0.0038, mz(29)), (42 * PX, 0.0030, 11 * PX), SIGHT)
 
     bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=2e-6)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
