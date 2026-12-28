@@ -192,11 +192,17 @@ jobs:
           git add review2/report.md || true
           if git diff --cached --quiet; then
             echo "== no change to commit =="
-          else
-            git commit -m "verify: measured report (six checks)"
-            git push
-            echo "== committed =="
+            exit 0
           fi
+          git commit -m "verify: measured report (six checks)"
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+            if git push; then echo "== committed =="; exit 0; fi
+            echo "push rejected, retrying ($i)"
+            sleep 5
+          done
+          echo "::error::could not push the report after 3 tries"
+          exit 1
 
       - name: Summary
         if: always()
