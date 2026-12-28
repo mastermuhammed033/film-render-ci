@@ -4,15 +4,16 @@ name: verify
 # explicit verdict and timecodes, all on CPU, no keys:
 #   1 repeated frames   2 black screen   3 text contrast
 #   4 corner label      5 numbers vs narration   6 scene lengths
-# The report lands in review2/report.md, as an artifact, and in the run summary.
+# The master comes from seven Google Drive parts that are joined and checked
+# against a fixed md5 before anything is analysed.
 
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag (empty = latest release)"
+      label:
+        description: "Version label shown in the report"
         required: false
-        default: ""
+        default: "v21"
       engine:
         description: "OCR engine: tesseract | easyocr"
         required: false
@@ -65,28 +66,45 @@ jobs:
           fi
           python3 -c "import numpy, PIL; print('numpy', numpy.__version__)"
 
-      - name: Resolve and download the master
-        env:
-          TAG: ${{ inputs.tag }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download the master (7 Drive parts) and verify the md5
         run: |
           set -e
-          echo "== resolve release =="
-          if [ -z "$TAG" ]; then
-            API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest"
-          else
-            API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}"
-          fi
-          curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$API" -o rel.json
-          jq -r '.tag_name // .message' rel.json
-          URL=$(jq -r '[.assets[] | select(.name | endswith(".mp4"))][0].browser_download_url // empty' rel.json)
-          if [ -z "$URL" ]; then echo "no mp4 asset in that release"; cat rel.json | head -30; exit 1; fi
-          echo "asset: $URL"
-          curl -L --retry 3 --retry-delay 5 -o master.mp4 "$URL"
+          IDS="1ZTBeeWMO3B8aQkVtUg31mseSOtB1xA0z
+               1qwJ966FvTbpROZbVxM4Khp9SoTU0N9Jh
+               1iblnkLR9Y_loQM4uzSam4xeheDafIiqW
+               150vnMss81Ub79PorpHL7o3yRSGta3oTU
+               1ot-p1bjw8Q363PL3xPGtYZVp8cPeDqFD
+               18iEC50l6ZsYR-sDHPdRHrA35lhoa4B6l
+               1VWizrTJagM-rP1SGjxLQa8CSpC4R9RPO"
+          i=1
+          for id in $IDS; do
+            echo "== part $i ($id) =="
+            curl -L --retry 3 --retry-delay 3 -o "part$i.bin" \
+              "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
+            if [ ! -s "part$i.bin" ]; then echo "part $i is empty"; exit 1; fi
+            if head -c 200 "part$i.bin" | grep -qi "<html"; then
+              echo "part $i came back as HTML, not data:"
+              head -c 200 "part$i.bin"
+              exit 1
+            fi
+            ls -l "part$i.bin"
+            i=$((i+1))
+          done
+          cat part1.bin part2.bin part3.bin part4.bin part5.bin part6.bin part7.bin > master.mp4
           ls -l master.mp4
-          echo "md5: $(md5sum master.mp4)"
+          MD5=$(md5sum master.mp4 | cut -d' ' -f1)
+          SIZE=$(stat -c%s master.mp4)
+          echo "md5: $MD5"
+          echo "size: $SIZE"
+          if [ "$MD5" != "942cbf1d6660aa8108cea9d8cd3bad80" ]; then
+            echo "::error::md5 mismatch ($MD5) - refusing to analyse the wrong file"
+            exit 1
+          fi
+          if [ "$SIZE" != "161299454" ]; then
+            echo "::error::size mismatch ($SIZE) - refusing to analyse"
+            exit 1
+          fi
           echo "duration: $(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 master.mp4)"
-          jq -r '.tag_name' rel.json > tag.txt
 
       - name: Audio + transcript (Whisper medium, Arabic, CPU)
         continue-on-error: true
@@ -143,9 +161,9 @@ jobs:
         env:
           ENGINE: ${{ inputs.engine }}
           STEP_B: ${{ inputs.step_b }}
+          LABEL: ${{ inputs.label }}
         run: |
           set -e
-          TAG=$(cat tag.txt)
           python3 review2/verify.py \
             --video master.mp4 \
             --transcript transcript.json \
@@ -154,7 +172,7 @@ jobs:
             --fps-a 2 \
             --step-b "$STEP_B" \
             --out review2/report.md \
-            --tag "$TAG" \
+            --tag "$LABEL" \
             --engine "$ENGINE"
           echo "== verdict =="
           cat verdict.txt
