@@ -92,8 +92,11 @@ def main():
     cam = bpy.data.objects.new('cam', cam_data)
     bpy.context.collection.objects.link(cam)
     # place the prop at the requested spot in frame
-    cam.location = (0.0, -max(size.length * 3, 1.0), 0.0)
-    cam.rotation_euler = (math.radians(90), 0.0, 0.0)
+    elev = float(arg('--elev', '0'))          # camera height above the horizon
+    dist = max(size.length * 3, 1.0)
+    er = math.radians(elev)
+    cam.location = (0.0, -dist * math.cos(er), dist * math.sin(er))
+    cam.rotation_euler = (math.radians(90) - er, 0.0, 0.0)
     scn.camera = cam
     # shift so the silhouette centroid lands where the card wants it
     cam_data.shift_x = -(center[0] - 0.5)
