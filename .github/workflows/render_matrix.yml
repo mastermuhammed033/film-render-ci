@@ -158,8 +158,13 @@ jobs:
           mkdir -p out
           if [ -n "$SCENE_SCRIPT" ]; then
             echo "== building the scene from $SCENE_SCRIPT =="
+            # the script writes here; never let find wander into the Blender tree
+            export SCENE_OUT="$PWD/scene.blend"
             blender -b --factory-startup -P "$SCENE_SCRIPT"
-            SCENE=$(find . -name '*.blend' -newermt '-5 minutes' | head -1)
+            SCENE="$SCENE_OUT"
+            if [ ! -f "$SCENE" ]; then
+              SCENE=$(find . -path ./blender -prune -o -name '*.blend' -print | head -1)
+            fi
           elif [ -n "$SCENE_PATH" ]; then
             SCENE="$SCENE_PATH"
           else
