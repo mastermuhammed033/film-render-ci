@@ -10,7 +10,7 @@ import os
 import bpy
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BLEND = os.path.join(HERE, "cube_test.blend")
+BLEND = os.environ.get("SCENE_OUT") or os.path.join(HERE, "cube_test.blend")
 
 FRAMES = 48
 FPS = 24
