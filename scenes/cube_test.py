@@ -57,9 +57,11 @@ world.node_tree.nodes["Background"].inputs[0].default_value = (0.05, 0.06, 0.09,
 world.node_tree.nodes["Background"].inputs[1].default_value = 1.0
 
 # camera
-bpy.ops.object.camera_add(location=(6.5, -6.5, 4.2),
-                          rotation=(math.radians(63), 0.0, math.radians(45)))
-bpy.context.scene.camera = bpy.context.active_object
+bpy.ops.object.camera_add(location=(9.5, -9.5, 5.2),
+                          rotation=(math.radians(72), 0.0, math.radians(45)))
+cam = bpy.context.active_object
+cam.data.lens = 35.0
+bpy.context.scene.camera = cam
 
 # render settings: CPU Cycles so it works on a headless runner with no GPU
 scn = bpy.context.scene
