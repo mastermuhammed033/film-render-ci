@@ -242,6 +242,13 @@ jobs:
           print("no gaps")
           PY
 
+      - name: Install ffmpeg
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -version | head -1
+
       - name: Encode the mp4
         env:
           FPS: ${{ inputs.fps }}
