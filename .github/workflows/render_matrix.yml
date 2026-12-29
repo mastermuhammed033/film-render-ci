@@ -140,11 +140,13 @@ jobs:
           name: blender
           path: blender
 
-      - name: Blender version
+      - name: Make Blender runnable (artifacts drop the exec bit)
         run: |
           set -e
-          export PATH="$BLENDER_DIR:$PATH"
-          blender --version | head -3
+          chmod +x blender/blender
+          [ -f blender/blender-launcher ] && chmod +x blender/blender-launcher || true
+          ls -l blender/blender
+          ./blender/blender --version | head -3
 
       - name: Build or pick the scene
         env:
