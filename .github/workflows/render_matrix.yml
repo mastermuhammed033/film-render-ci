@@ -54,7 +54,7 @@ concurrency:
 
 env:
   BLENDER_VERSION: ${{ inputs.blender_version }}
-  BLENDER_DIR: /home/runner/blender
+  BLENDER_DIR: ${{ github.workspace }}/blender
 
 jobs:
   plan:
@@ -89,8 +89,43 @@ jobs:
               f.write(f"total={total}\n")
           PY
 
-  render:
+  prepare:
     needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download Blender once
+        env:
+          BLENDER_VERSION: ${{ inputs.blender_version }}
+        run: |
+          set -e
+          MAJOR_MINOR=$(echo "$BLENDER_VERSION" | cut -d. -f1-2)
+          URL="https://download.blender.org/release/Blender${MAJOR_MINOR}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          echo "downloading $URL"
+          for i in 1 2 3 4 5; do
+            if curl -fL --retry 3 --retry-delay 5 -o /tmp/blender.tar.xz "$URL"; then break; fi
+            echo "attempt $i failed, waiting"; sleep 10
+          done
+          SIZE=$(stat -c%s /tmp/blender.tar.xz)
+          echo "tarball: $SIZE bytes"
+          if [ "$SIZE" -lt 100000000 ]; then
+            echo "::error::download is too small ($SIZE bytes) - not a Blender tarball"
+            head -c 300 /tmp/blender.tar.xz; exit 1
+          fi
+          tar -xf /tmp/blender.tar.xz -C /tmp
+          mv /tmp/blender-${BLENDER_VERSION}-linux-x64 blender
+          ./blender/blender --version | head -3
+
+      - name: Share it with every render job
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender
+          path: blender/
+          compression-level: 0
+          if-no-files-found: error
+
+  render:
+    needs: [plan, prepare]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -99,26 +134,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Restore Blender from cache
-        id: blender-cache
-        uses: actions/cache@v4
+      - name: Get Blender from the prepare job
+        uses: actions/download-artifact@v4
         with:
-          path: ${{ env.BLENDER_DIR }}
-          key: blender-${{ env.BLENDER_VERSION }}-linux-x64
-
-      - name: Download Blender (cache miss only)
-        if: steps.blender-cache.outputs.cache-hit != 'true'
-        run: |
-          set -e
-          MAJOR_MINOR=$(echo "$BLENDER_VERSION" | cut -d. -f1-2)
-          URL="https://download.blender.org/release/Blender${MAJOR_MINOR}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
-          echo "downloading $URL"
-          curl -L --retry 3 -o /tmp/blender.tar.xz "$URL"
-          ls -lh /tmp/blender.tar.xz
-          mkdir -p "$BLENDER_DIR"
-          tar -xf /tmp/blender.tar.xz -C /tmp
-          cp -a /tmp/blender-${BLENDER_VERSION}-linux-x64/. "$BLENDER_DIR"/
-          ls "$BLENDER_DIR" | head
+          name: blender
+          path: blender
 
       - name: Blender version
         run: |
