@@ -1,0 +1,246 @@
+name: render-matrix
+
+# Renders a Blender scene split across parallel jobs, then stitches the frames
+# into one mp4. Manual only. The scene comes either from a .blend in the repo or
+# from a python script that builds one, so nothing binary has to be committed.
+# Every job uploads its frames as an artifact; the last job joins them with ffmpeg.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scene_script:
+        description: "Python that builds the .blend (blank = use scene_path)"
+        required: false
+        default: "scenes/cube_test.py"
+      scene_path:
+        description: ".blend already in the repo (used when scene_script is blank)"
+        required: false
+        default: ""
+      total_frames:
+        description: "Total frames to render"
+        required: false
+        default: "48"
+      jobs:
+        description: "How many parallel jobs"
+        required: false
+        default: "12"
+      res_x:
+        description: "Width"
+        required: false
+        default: "1440"
+      res_y:
+        description: "Height"
+        required: false
+        default: "810"
+      samples:
+        description: "Cycles samples"
+        required: false
+        default: "32"
+      fps:
+        description: "Output frame rate"
+        required: false
+        default: "24"
+      blender_version:
+        description: "Blender release"
+        required: false
+        default: "4.2.3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-matrix-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BLENDER_VERSION: ${{ inputs.blender_version }}
+  BLENDER_DIR: /home/runner/blender
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
+      total: ${{ steps.split.outputs.total }}
+    steps:
+      - name: Split the frame range
+        id: split
+        env:
+          TOTAL: ${{ inputs.total_frames }}
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          python3 - <<'PY'
+          import json, math, os
+          total = int(os.environ["TOTAL"])
+          jobs = max(1, int(os.environ["JOBS"]))
+          per = math.ceil(total / jobs)
+          shards = []
+          for i in range(jobs):
+              s = i * per + 1
+              e = min((i + 1) * per, total)
+              if s <= e:
+                  shards.append({"index": i, "start": s, "end": e, "count": e - s + 1})
+          print(f"{len(shards)} shards of up to {per} frames")
+          for sh in shards:
+              print(f"  job {sh['index']}: {sh['start']}-{sh['end']} ({sh['count']})")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrix=" + json.dumps({"shard": shards}) + "\n")
+              f.write(f"total={total}\n")
+          PY
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore Blender from cache
+        id: blender-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.BLENDER_DIR }}
+          key: blender-${{ env.BLENDER_VERSION }}-linux-x64
+
+      - name: Download Blender (cache miss only)
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          MAJOR_MINOR=$(echo "$BLENDER_VERSION" | cut -d. -f1-2)
+          URL="https://download.blender.org/release/Blender${MAJOR_MINOR}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          echo "downloading $URL"
+          curl -L --retry 3 -o /tmp/blender.tar.xz "$URL"
+          ls -lh /tmp/blender.tar.xz
+          mkdir -p "$BLENDER_DIR"
+          tar -xf /tmp/blender.tar.xz -C /tmp
+          cp -a /tmp/blender-${BLENDER_VERSION}-linux-x64/. "$BLENDER_DIR"/
+          ls "$BLENDER_DIR" | head
+
+      - name: Blender version
+        run: |
+          set -e
+          export PATH="$BLENDER_DIR:$PATH"
+          blender --version | head -3
+
+      - name: Build or pick the scene
+        env:
+          SCENE_SCRIPT: ${{ inputs.scene_script }}
+          SCENE_PATH: ${{ inputs.scene_path }}
+        run: |
+          set -e
+          export PATH="$BLENDER_DIR:$PATH"
+          mkdir -p out
+          if [ -n "$SCENE_SCRIPT" ]; then
+            echo "== building the scene from $SCENE_SCRIPT =="
+            blender -b --factory-startup -P "$SCENE_SCRIPT"
+            SCENE=$(find . -name '*.blend' -newermt '-5 minutes' | head -1)
+          elif [ -n "$SCENE_PATH" ]; then
+            SCENE="$SCENE_PATH"
+          else
+            echo "::error::set scene_script or scene_path"; exit 1
+          fi
+          if [ -z "$SCENE" ] || [ ! -f "$SCENE" ]; then
+            echo "::error::no .blend produced"; find . -name '*.blend'; exit 1
+          fi
+          echo "scene: $SCENE ($(stat -c%s "$SCENE") bytes)"
+          echo "SCENE=$SCENE" >> "$GITHUB_ENV"
+
+      - name: Render frames ${{ matrix.shard.start }}-${{ matrix.shard.end }}
+        env:
+          RES_X: ${{ inputs.res_x }}
+          RES_Y: ${{ inputs.res_y }}
+          SAMPLES: ${{ inputs.samples }}
+        run: |
+          set -e
+          export PATH="$BLENDER_DIR:$PATH"
+          echo "== job ${{ matrix.shard.index }}: frames ${{ matrix.shard.start }}-${{ matrix.shard.end }} =="
+          START=$(date +%s)
+          blender -b "$SCENE" \
+            --python-expr "import bpy; s=bpy.context.scene; s.render.resolution_x=$RES_X; s.render.resolution_y=$RES_Y; s.render.resolution_percentage=100; s.cycles.samples=$SAMPLES" \
+            -o "$PWD/out/frame_####" \
+            -F PNG \
+            -s "${{ matrix.shard.start }}" -e "${{ matrix.shard.end }}" -a 2>&1 | tail -25
+          END=$(date +%s)
+          echo "rendered in $((END - START))s"
+          echo "frames on disk: $(ls out | wc -l)"
+          ls out | head -3
+          if [ "$(ls out | wc -l)" -eq 0 ]; then echo "::error::no frames rendered"; exit 1; fi
+
+      - name: Upload this shard
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.shard.index }}
+          path: out/
+          if-no-files-found: error
+
+  stitch:
+    needs: [plan, render]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Collect every shard
+        uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          merge-multiple: true
+          path: all
+
+      - name: Check the frames
+        env:
+          TOTAL: ${{ needs.plan.outputs.total }}
+        run: |
+          set -e
+          echo "frames collected: $(ls all | wc -l) (expected $TOTAL)"
+          ls all | head -3
+          ls all | tail -3
+          python3 - <<'PY'
+          import os, sys
+          total = int(os.environ["TOTAL"])
+          have = set()
+          for f in os.listdir("all"):
+              if f.endswith(".png"):
+                  try:
+                      have.add(int(f.split("_")[1].split(".")[0]))
+                  except (IndexError, ValueError):
+                      pass
+          missing = [i for i in range(1, total + 1) if i not in have]
+          print(f"present: {len(have)} / {total}")
+          if missing:
+              print(f"MISSING {len(missing)}: {missing[:20]}")
+              sys.exit(1)
+          print("no gaps")
+          PY
+
+      - name: Encode the mp4
+        env:
+          FPS: ${{ inputs.fps }}
+        run: |
+          set -e
+          ffmpeg -y -loglevel error -framerate "$FPS" -start_number 1 \
+            -i all/frame_%04d.png -c:v libx264 -preset medium -crf 18 \
+            -pix_fmt yuv420p -movflags +faststart video.mp4
+          ls -lh video.mp4
+          ffprobe -v error -select_streams v:0 -count_frames \
+            -show_entries stream=width,height,nb_read_frames,r_frame_rate,duration \
+            -of default=nw=1 video.mp4
+
+      - name: Upload the video
+        uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: video.mp4
+          if-no-files-found: error
+
+      - name: Summary
+        run: |
+          {
+            echo "## render-matrix"
+            echo ""
+            echo "- frames rendered: ${{ needs.plan.outputs.total }}"
+            echo "- files collected: $(ls all | wc -l)"
+            echo "- video: \`video.mp4\` (artifact)"
+          } >> "$GITHUB_STEP_SUMMARY"
